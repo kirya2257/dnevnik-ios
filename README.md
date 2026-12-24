@@ -140,7 +140,9 @@ C:\Users\kiryvoid\tools\git\cmd\git.exe push
 ```
 
 - Пуш в `main` запускает workflow автоматически. Вручную: **Actions → Build iOS IPA →
-  Run workflow → Run workflow**.
+  Run workflow → Run workflow**. В диалоге можно выбрать образ раннера в поле
+  `runner` (по умолчанию `macos-15-intel`; альтернативы: `macos-26-intel`,
+  `macos-15`, `macos-26`, `macos-latest`, `xcode-27`).
 - Сборка занимает 2–4 минуты. Шаги: checkout → `xcodebuild` (Release, iphoneos,
   без подписи) → упаковка `Payload/` в `Dnevnik-unsigned.ipa` → артефакт → обновление
   релиза `ios-latest`.
@@ -204,6 +206,15 @@ C:\Users\kiryvoid\tools\git\cmd\git.exe push
   Код проверен синтаксическим разбором Swift, валидацией plist/pbxproj/YAML и
   тестами JS-моста; компиляция и сборка проверяются в GitHub Actions (лог шага
   «Build unsigned app»).
+- **Получить IPA сразу** — на момент подготовки проекта GitHub не выдал ни один
+  macOS-раннер: задания принимались в очередь, но через 15 минут отменялись с
+  ошибкой «The job was not acquired by Runner of type hosted even after multiple
+  attempts» (пробовали `macos-latest`, `macos-15-intel`, `macos-26-intel`,
+  `macos-26`, `macos-15`, `xcode-27`). Это ограничение доступности macOS-раннеров
+  GitHub, а не ошибка проекта. Workflow и репозиторий готовы: достаточно перезапустить
+  сборку (Actions → Build iOS IPA → Run workflow) или выполнить
+  `gh workflow run build-ipa.yml -R kirya2257/dnevnik-ios`, когда раннеры
+  освободятся, — IPA появится в релизе `ios-latest` по ссылке выше.
 
 ---
 
@@ -228,6 +239,16 @@ C:\Users\kiryvoid\tools\git\cmd\git.exe push
 - **Workflow не появился в Actions** — в репозитории нет файла
   `.github/workflows/build-ipa.yml` (скрытая папка не загрузилась). Создайте файл
   вручную через GitHub → Add file → Create new file.
+- **Job отменён с «The job was not acquired by Runner of type hosted even after
+  multiple attempts»** — GitHub не смог выделить macOS-раннер за 15 минут (нехватка
+  мощностей у GitHub, не ошибка кода). Перезапустите сборку в **Actions → Build iOS
+  IPA → Run workflow** с другим образом раннера в поле `runner` или позже. Из
+  терминала:
+  ```powershell
+  $env:PATH = "C:\Users\kiryvoid\tools\git\cmd;$env:PATH"
+  C:\Users\kiryvoid\tools\gh\gh.exe workflow run build-ipa.yml -R kirya2257/dnevnik-ios -f runner=macos-26-intel
+  ```
+  Следить за запуском: `gh run watch -R kirya2257/dnevnik-ios`.
 - **Шаг Build упал** — откройте лог шага «Build unsigned app»: там будет конкретная
   ошибка Swift/Xcode. Пришлите лог — поправлю.
 - **AltStore пишет «Unable to install» / «Could not find AltServer»** — AltServer
