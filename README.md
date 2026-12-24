@@ -4,6 +4,9 @@
 Внутри — тот же сайт: Liquid Glass, переходы, чаты, итоговые, уведомления.
 Версия 1.1.0 (build 2), iPhone, iOS 16+.
 
+- Репозиторий: <https://github.com/kirya2257/dnevnik-ios>
+- Последняя сборка IPA: <https://github.com/kirya2257/dnevnik-ios/releases/latest/download/Dnevnik-unsigned.ipa>
+
 ---
 
 ## Структура проекта
@@ -112,65 +115,40 @@ ios/
 ## Сборка IPA
 
 Собрать `.ipa` можно только на macOS с Xcode. В этом проекте сборка настроена в
-GitHub Actions: репозиторий создаётся из этой папки, после чего GitHub сам собирает
-`Dnevnik-unsigned.ipa` на macOS-раннере (бесплатно для публичных репозиториев).
+GitHub Actions: репозиторий **https://github.com/kirya2257/dnevnik-ios** после
+каждого пуша в `main` автоматически собирает `Dnevnik-unsigned.ipa` на
+macOS-раннере (бесплатно для публичных репозиториев).
 
-### Шаг 1. Залить папку на GitHub
+### Готовый IPA
 
-Репозиторий уже инициализирован локально (ветка `main`, первый коммит готов).
-Нужно создать пустой репозиторий на GitHub и отправить туда коммит.
+- **Releases → «Дневник iOS — последняя сборка»** → `Dnevnik-unsigned.ipa`.
+- Постоянная прямая ссылка (можно открыть прямо в Safari на iPhone):
+  **https://github.com/kirya2257/dnevnik-ios/releases/latest/download/Dnevnik-unsigned.ipa**
+- **Actions → последний запуск → Artifacts → `Dnevnik-unsigned-ipa`** (ZIP с IPA
+  внутри, хранится 30 дней).
 
-**Вариант А — через GitHub CLI (проще всего, браузерная авторизация):**
+Это **unsigned** IPA: его нельзя установить простым нажатием, но AltStore / Sideloadly
+сами подпишут его вашим Apple ID.
 
-```powershell
-cd C:\Users\kiryvoid\DnevnikApp\ios
-C:\Users\kiryvoid\tools\gh\gh.exe auth login
-C:\Users\kiryvoid\tools\gh\gh.exe repo create dnevnik-ios --public --source . --remote origin --push
-```
-
-- `gh auth login`: GitHub.com → HTTPS → Yes (authenticate Git) → Login with a web
-  browser → скопировать код в браузер.
-- `repo create` создаст публичный репозиторий `dnevnik-ios`, добавит `origin` и
-  запушит `main`. Публичный репозиторий удобен тем, что IPA можно скачивать на
-  iPhone без входа в GitHub. Если нужно приватное имя — замените `dnevnik-ios` и
-  `--public` на `--private` (тогда релиз придётся скачивать под своей учётной записью).
-
-**Вариант Б — обычный git (если репозиторий уже создан вручную):**
+### Как пересобрать после изменений
 
 ```powershell
 cd C:\Users\kiryvoid\DnevnikApp\ios
-C:\Users\kiryvoid\tools\gh\gh.exe auth setup-git
-C:\Users\kiryvoid\tools\git\cmd\git.exe remote add origin https://github.com/<ЛОГИН>/dnevnik-ios.git
-C:\Users\kiryvoid\tools\git\cmd\git.exe push -u origin main
+C:\Users\kiryvoid\tools\git\cmd\git.exe add -A
+C:\Users\kiryvoid\tools\git\cmd\git.exe commit -m "Описание изменений"
+C:\Users\kiryvoid\tools\git\cmd\git.exe push
 ```
-
-**Вариант В — без установки git:** на странице пустого репозитория GitHub нажмите
-«uploading an existing file», перетащите **всё содержимое папки `ios`** (включая
-скрытую папку `.github`, `Dnevnik`, `Dnevnik.xcodeproj` и файлы из корня) и нажмите
-Commit changes. Затем проверьте, что во вкладке **Actions** появился workflow
-«Build iOS IPA» (если `.github` не загрузилась, создайте файл
-`.github/workflows/build-ipa.yml` вручную через Add file → Create new file и
-вставьте его содержимое).
-
-> Git и GitHub CLI лежат в `C:\Users\kiryvoid\tools\git\cmd\git.exe` и
-> `C:\Users\kiryvoid\tools\gh\gh.exe` (в PATH не добавлены). Можно добавить их в PATH
-> или вызывать по полному пути, как в командах выше.
-
-### Шаг 2. Дождаться сборки
 
 - Пуш в `main` запускает workflow автоматически. Вручную: **Actions → Build iOS IPA →
   Run workflow → Run workflow**.
 - Сборка занимает 2–4 минуты. Шаги: checkout → `xcodebuild` (Release, iphoneos,
-  без подписи) → упаковка `Payload/` в `Dnevnik-unsigned.ipa` → артефакт → релиз.
-- Готовый файл лежит в двух местах:
-  1. **Releases → «Дневник iOS — последняя сборка»** → `Dnevnik-unsigned.ipa`.
-     Постоянная прямая ссылка:
-     `https://github.com/<ЛОГИН>/dnevnik-ios/releases/latest/download/Dnevnik-unsigned.ipa`
-  2. **Actions → последний запуск → Artifacts → `Dnevnik-unsigned-ipa`** (ZIP с IPA
-     внутри, хранится 30 дней).
-
-Это **unsigned** IPA: его нельзя установить простым нажатием, но AltStore / Sideloadly
-сами подпишут его вашим Apple ID.
+  без подписи) → упаковка `Payload/` в `Dnevnik-unsigned.ipa` → артефакт → обновление
+  релиза `ios-latest`.
+- Git и GitHub CLI лежат в `C:\Users\kiryvoid\tools\git\cmd\git.exe` и
+  `C:\Users\kiryvoid\tools\gh\gh.exe` (в PATH не добавлены). Для команд `gh` удобно
+  сначала выполнить `$env:PATH = "C:\Users\kiryvoid\tools\git\cmd;$env:PATH"`.
+  Если `gh` отказывается пушить `.github/workflows/*` — добавьте разрешение:
+  `C:\Users\kiryvoid\tools\gh\gh.exe auth refresh -h github.com -s workflow`.
 
 ---
 
@@ -219,15 +197,13 @@ Commit changes. Затем проверьте, что во вкладке **Acti
 
 - **Собрать IPA локально** — невозможно: на Windows нет Xcode и тулчейна iOS.
   Поэтому сборка вынесена в GitHub Actions (macOS-раннер) — это штатный и
-  бесплатный способ получить IPA без Mac.
-- **Опубликовать репозиторий на GitHub автоматически** — без ваших учётных данных
-  GitHub создать репозиторий от вашего имени нельзя. Локальный git-репозиторий с
-  готовым коммитом создан; осталось выполнить шаги из раздела «Сборка IPA»
-  (авторизация и один `push`).
+  бесплатный способ получить IPA без Mac. Репозиторий опубликован:
+  https://github.com/kirya2257/dnevnik-ios (публичный, чтобы IPA можно было
+  скачивать на iPhone без входа в GitHub).
 - **Проверить приложение на реальном iPhone/симуляторе** — в этой среде нет iOS.
   Код проверен синтаксическим разбором Swift, валидацией plist/pbxproj/YAML и
-  модульными тестами JS-моста; если GitHub Actions вдруг найдёт ошибку компиляции,
-  её текст будет в логе шага «Build unsigned app».
+  тестами JS-моста; компиляция и сборка проверяются в GitHub Actions (лог шага
+  «Build unsigned app»).
 
 ---
 

@@ -15,8 +15,10 @@ concurrency:
 
 jobs:
   build:
-    # Can be pinned to a specific image (for example `macos-15`) if needed.
-    runs-on: macos-latest
+    # Intel image on purpose: arm64 macOS runners often sit in a long queue
+    # ("not acquired by Runner ... capacity constraints"), and the iOS device
+    # build is arm64 regardless of the host architecture.
+    runs-on: macos-15-intel
     timeout-minutes: 30
 
     steps:
