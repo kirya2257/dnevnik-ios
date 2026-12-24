@@ -1,0 +1,53 @@
+name: Retry iOS IPA build
+
+# GitHub-hosted macOS runners are sometimes out of capacity for hours: a queued
+# build job gets cancelled after 15 minutes with "The job was not acquired by
+# Runner of type hosted even after multiple attempts". This lightweight Linux
+# job wakes up twice an hour and re-dispatches the real build until an IPA is
+# published in the `ios-latest` release. Once the IPA exists it does nothing.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+    - cron: '47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: retry-ipa
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger build if IPA is missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view ios-latest --repo "$REPO" --json assets \
+              --jq '.assets[].name' 2>/dev/null | grep -qx 'Dnevnik-unsigned.ipa'; then
+            echo "IPA already published in ios-latest; nothing to do"
+            exit 0
+          fi
+
+          queued="$(gh run list --repo "$REPO" --workflow build-ipa.yml --status queued --json databaseId --jq 'length')"
+          running="$(gh run list --repo "$REPO" --workflow build-ipa.yml --status in_progress --json databaseId --jq 'length')"
+          if [ "$queued" -gt 0 ] || [ "$running" -gt 0 ]; then
+            echo "Build already queued=$queued running=$running; skipping"
+            exit 0
+          fi
+
+          # Rotate runner images: whichever pool has free capacity first wins.
+          runners=(macos-15-intel macos-26-intel macos-15 macos-26 macos-latest)
+          pick="${runners[$(( ($(date -u +%s) / 60) % ${#runners[@]} ))]}"
+          echo "No active build and no IPA yet; dispatching build on $pick"
+          gh workflow run build-ipa.yml --repo "$REPO" -f runner="$pick"
+          sleep 5
+          gh run list --repo "$REPO" --workflow build-ipa.yml --limit 1
