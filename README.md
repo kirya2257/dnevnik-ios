@@ -1,27 +1,273 @@
 # Дневник — iOS (IPA)
 
-## Что это
-Нативная обёртка над https://dnevnik.gymcontrol.workers.dev/ на WKWebView.
+Нативная обёртка над **https://dnevnik.gymcontrol.workers.dev/** на `WKWebView`.
 Внутри — тот же сайт: Liquid Glass, переходы, чаты, итоговые, уведомления.
+Версия 1.1.0 (build 2), iPhone, iOS 16+.
 
-## Сборка IPA без Mac (через GitHub Actions)
-1. Создай репозиторий на GitHub и загрузи туда содержимое папки `ios/`.
-2. Открой Actions -> "Build iOS IPA" -> Run workflow.
-3. После сборки скачай артефакт `Dnevnik-unsigned-ipa` — это `Dnevnik-unsigned.ipa`.
+---
 
-## Установка на iPhone
-Unsigned IPA нельзя просто установить с компьютера:
-- **AltStore / Sideloadly / TrollStore** — залей IPA на телефон (нужен Apple ID для подписи).
-- **Xcode на Mac** — открой `Dnevnik.xcodeproj`, выбери свою команду (Team) и устройство, Run.
-  Для этого нужно изменить Bundle Identifier на свой (сейчас `com.dnevnik.gymcontrol`) и
-  выбрать Personal Team.
+## Структура проекта
 
-## Если нужен подписанный IPA
-В GitHub Actions добавь секреты: `P12_BASE64`, `P12_PASSWORD`, `PROVISIONING_PROFILE_BASE64`,
-`TEAM_ID`, `BUNDLE_ID` и шаг подписи через `fastlane`/`xcodebuild -exportArchive`.
-Без этого собирается только unsigned IPA.
+```
+ios/
+├── .github/workflows/build-ipa.yml   # сборка unsigned IPA на macOS-раннере GitHub Actions
+├── .gitignore
+├── Dnevnik.xcodeproj/                # проект Xcode (pbxproj + общая схема Dnevnik)
+├── Dnevnik/
+│   ├── AppDelegate.swift             # запуск, делегат уведомлений (баннеры, переход по тапу)
+│   ├── SceneDelegate.swift           # окно сцены и корневой экран
+│   ├── SitePolicy.swift              # адрес сайта, список «внутренних» доменов, цвета
+│   ├── WebViewController.swift       # WKWebView, прогресс, ошибки сети, темы, попапы, диалоги
+│   ├── PopupViewController.swift     # окно входа VK ID / Mail.ru (window.opener работает)
+│   ├── NativeBridge.swift            # JS-мост: уведомления, тема, синхронизация статус-бара
+│   ├── Info.plist                    # манифест приложения (сцены, ATS, запуск, ориентация)
+│   └── Assets.xcassets/              # иконка, AccentColor, LaunchBackground (светлая/тёмная)
+├── AppIcon-1024.png                  # исходник иконки (копия; в сборке используется из каталога)
+└── README.md
+```
+
+Приложение — «тонкий» клиент: почти вся логика (кэш, запросы к API Дневник.ру, темы,
+чат, уведомления) живёт на сайте и в Service Worker. Задача iOS-обёртки — быстро
+показать сайт, не мешать ему и дать нативные возможности там, где `WKWebView` их не
+умеет.
+
+---
+
+## Что оптимизировано и исправлено
+
+**Скорость и стабильность**
+- Убран retain-cycle: старый `WKUserContentController` удерживал контроллер через
+  `WKScriptMessageHandler`, поэтому экран никогда не освобождался. Теперь мост
+  зарегистрирован через `WKScriptMessageHandlerWithReply` с `.page`-миром, а все
+  замыкания — `[weak self]`.
+- Наблюдение за загрузкой переведено с ручного KVO (`observeValue`, легко забыть
+  снять) на `NSKeyValueObservation`, который живёт ровно столько, сколько нужно.
+- Убран лишний `viewDidAppear`, упрощены слои представления: веб-вью занимает весь
+  экран (`contentInsetAdjustmentBehavior = .never`), сайт сам рисует фон под
+  safe-area, поэтому нет двойных отступов и лишних перерасчётов layout.
+- Если iOS убьёт web-процесс под давлением памяти (`webViewWebContentProcessDidTerminate`),
+  приложение само перезагрузит страницу, а не покажет пустой экран.
+- Прогресс-бар не мелькает: показывается только во время навигации и плавно
+  скрывается по завершении; `UIProgressView` вынесен в отдельный слой.
+
+**Нативная навигация и ссылки**
+- Ссылки `target="_blank"` и `window.open()` разбираются правильно:
+  - страницы Дневника и его провайдеров входа открываются внутри;
+  - Telegram (`t.me`) открывается в приложении Telegram (раньше `t.me` был в списке
+    «внутренних» и открывался веб-страницей внутри обёртки);
+  - сайт получения токена и ссылки на домашние задания уходят в Safari;
+  - `mailto:`, `tel:` и другие схемы открываются системой.
+- Попапы входа **VK ID / Mail.ru** теперь настоящие: под `window.open()` создаётся
+  дочерний `WKWebView` с конфигурацией WebKit и показывается шторкой, поэтому
+  `window.opener` и `postMessage` работают, а `window.close()` с callback-страницы
+  сам закрывает окно. Раньше новые окна грузились в основной вьюер, ломая `opener`.
+- Диалоги `alert` / `confirm` / `prompt` из JS показываются нативными окнами.
+- iframe-ы (виджет VK ID, ESIA, капча) больше не перехватываются проверкой доменов.
+- Отменённые навигации (редиректы, скачивания, смена политики) не считаются ошибкой.
+
+**Ошибки сети**
+- Добавлен полноэкранный экран «Нет подключения / Не удалось открыть страницу» с
+  кнопкой «Повторить». Раньше при обрыве сети просто исчезал прогресс-бар и
+  оставался пустой экран.
+
+**Темы и внешний вид**
+- Статус-бар и фон нативного слоя синхронизируются с темой сайта: JS сообщает о
+  смене `data-theme` / `meta[theme-color]`, приложение меняет `preferredStatusBarStyle`,
+  `overrideUserInterfaceStyle` и фон (включая экран ошибки).
+- `LaunchBackground` теперь поддерживает тёмную тему (`#060a12`), как и сайт, поэтому
+  запуск без белой вспышки и в тёмной теме.
+- `AccentColor` подключён к проекту (`ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`).
+- Отключён предпросмотр ссылок по долгому нажатию (`allowsLinkPreview = false`) —
+  меньше лишних действий и случайных загрузок.
+
+**Уведомления о новых оценках (главное новое)**
+- В `WKWebView` нет Web Notifications (`Notification` отсутствует), поэтому на сайте
+  в обёртке переключатель «Уведомления о новых оценках» раньше писал «браузер не
+  поддерживает».
+- Внедрён лёгкий JS-полифил: `Notification.permission`,
+  `Notification.requestPermission()` и показ уведомления идут через нативный мост в
+  `UNUserNotificationCenter`; `ServiceWorkerRegistration.showNotification` тоже
+  перенаправляется в натив. Если в сборке `WKWebView` нет `navigator.serviceWorker`,
+  подставляется минимальная заглушка (она нужна сайту только для уведомлений).
+- Разрешение спрашивается системным диалогом iOS; при включённом переключателе сайт
+  сам проверяет новые оценки (при открытии, при возврате на вкладку и раз в 5 минут,
+  пока приложение активно) и присылает нативные баннеры даже в foreground.
+- Тап по уведомлению открывает нужный экран: `index.html?mark=5&subject=...` —
+  сайт сам показывает окно оценки.
+- Ограничение то же, что и у сайта: проверка идёт в JS, поэтому при полностью
+  закрытом приложении локальные уведомления не приходят (для этого у сайта есть
+  Telegram-бот).
+
+**Проект и сборка**
+- Проект переведён на современный жизненный цикл сцен (`SceneDelegate`,
+  `UIApplicationSceneManifest`) — это требование актуальных SDK iOS и заодно
+  правильное восстановление окна.
+- Версия использует `$(MARKETING_VERSION)` / `$(CURRENT_PROJECT_VERSION)` из
+  настроек сборки; схема `Dnevnik` дополнена действиями Archive / Profile / Analyze.
+- Workflow собирает Release-сборку, проверяет содержимое IPA, кладёт артефакт и
+  автоматически обновляет релиз `ios-latest` с постоянной ссылкой на скачивание.
+
+---
+
+## Сборка IPA
+
+Собрать `.ipa` можно только на macOS с Xcode. В этом проекте сборка настроена в
+GitHub Actions: репозиторий создаётся из этой папки, после чего GitHub сам собирает
+`Dnevnik-unsigned.ipa` на macOS-раннере (бесплатно для публичных репозиториев).
+
+### Шаг 1. Залить папку на GitHub
+
+Репозиторий уже инициализирован локально (ветка `main`, первый коммит готов).
+Нужно создать пустой репозиторий на GitHub и отправить туда коммит.
+
+**Вариант А — через GitHub CLI (проще всего, браузерная авторизация):**
+
+```powershell
+cd C:\Users\kiryvoid\DnevnikApp\ios
+C:\Users\kiryvoid\tools\gh\gh.exe auth login
+C:\Users\kiryvoid\tools\gh\gh.exe repo create dnevnik-ios --public --source . --remote origin --push
+```
+
+- `gh auth login`: GitHub.com → HTTPS → Yes (authenticate Git) → Login with a web
+  browser → скопировать код в браузер.
+- `repo create` создаст публичный репозиторий `dnevnik-ios`, добавит `origin` и
+  запушит `main`. Публичный репозиторий удобен тем, что IPA можно скачивать на
+  iPhone без входа в GitHub. Если нужно приватное имя — замените `dnevnik-ios` и
+  `--public` на `--private` (тогда релиз придётся скачивать под своей учётной записью).
+
+**Вариант Б — обычный git (если репозиторий уже создан вручную):**
+
+```powershell
+cd C:\Users\kiryvoid\DnevnikApp\ios
+C:\Users\kiryvoid\tools\gh\gh.exe auth setup-git
+C:\Users\kiryvoid\tools\git\cmd\git.exe remote add origin https://github.com/<ЛОГИН>/dnevnik-ios.git
+C:\Users\kiryvoid\tools\git\cmd\git.exe push -u origin main
+```
+
+**Вариант В — без установки git:** на странице пустого репозитория GitHub нажмите
+«uploading an existing file», перетащите **всё содержимое папки `ios`** (включая
+скрытую папку `.github`, `Dnevnik`, `Dnevnik.xcodeproj` и файлы из корня) и нажмите
+Commit changes. Затем проверьте, что во вкладке **Actions** появился workflow
+«Build iOS IPA» (если `.github` не загрузилась, создайте файл
+`.github/workflows/build-ipa.yml` вручную через Add file → Create new file и
+вставьте его содержимое).
+
+> Git и GitHub CLI лежат в `C:\Users\kiryvoid\tools\git\cmd\git.exe` и
+> `C:\Users\kiryvoid\tools\gh\gh.exe` (в PATH не добавлены). Можно добавить их в PATH
+> или вызывать по полному пути, как в командах выше.
+
+### Шаг 2. Дождаться сборки
+
+- Пуш в `main` запускает workflow автоматически. Вручную: **Actions → Build iOS IPA →
+  Run workflow → Run workflow**.
+- Сборка занимает 2–4 минуты. Шаги: checkout → `xcodebuild` (Release, iphoneos,
+  без подписи) → упаковка `Payload/` в `Dnevnik-unsigned.ipa` → артефакт → релиз.
+- Готовый файл лежит в двух местах:
+  1. **Releases → «Дневник iOS — последняя сборка»** → `Dnevnik-unsigned.ipa`.
+     Постоянная прямая ссылка:
+     `https://github.com/<ЛОГИН>/dnevnik-ios/releases/latest/download/Dnevnik-unsigned.ipa`
+  2. **Actions → последний запуск → Artifacts → `Dnevnik-unsigned-ipa`** (ZIP с IPA
+     внутри, хранится 30 дней).
+
+Это **unsigned** IPA: его нельзя установить простым нажатием, но AltStore / Sideloadly
+сами подпишут его вашим Apple ID.
+
+---
+
+## Установка на iPhone (AltStore)
+
+Понадобится: iPhone на iOS 16+, Windows-ПК с запущенным AltServer (AltStore Classic)
+и бесплатный Apple ID.
+
+1. **AltStore на iPhone.** Скачайте AltServer с <https://altstore.io> на ПК,
+   установите iCloud и iTunes для Windows, подключите iPhone кабелем (или по Wi-Fi в
+   той же сети), запустите AltServer → иконка в трее → **Install AltStore → ваш
+   iPhone**, введите Apple ID. На iPhone: **Настройки → Основные → VPN и управление
+   устройством → Доверять разработчику**.
+2. **Режим разработчика (iOS 16+).** На iPhone: **Настройки → Конфиденциальность и
+   безопасность → Режим разработчика → включить → перезагрузить**.
+3. **Скачайте IPA на iPhone.** Откройте ссылку на релиз (или прямую ссылку выше) в
+   Safari на iPhone → скачайте `Dnevnik-unsigned.ipa` (файл попадёт в «Файлы» →
+   «Загрузки»). Альтернатива: скачать на ПК и перекинуть на телефон (iCloud Drive,
+   облако, Telegram «Избранное»).
+4. **Установите.** На iPhone откройте **AltStore → My Apps → «+»** (справа сверху)
+   → выберите `Dnevnik-unsigned.ipa` из «Файлов». Или в «Файлах» нажмите на IPA →
+   «Поделиться» → **AltStore** (или «Открыть в AltStore»). AltStore подпишет и
+   установит приложение; AltServer на ПК в этот момент должен быть запущен, а iPhone —
+   в той же Wi-Fi сети или подключён кабелем.
+5. **Запустите «Дневник»** с домашнего экрана. Если iOS попросит подтвердить
+   разработчика — снова **Настройки → Основные → VPN и управление устройством →
+   Доверять**.
+
+Важно:
+- **Срок действия бесплатного Apple ID — 7 дней.** Пока запущен AltServer, AltStore
+  обновляет приложения в фоне (AltStore → Settings → Background Refresh). После
+  истечения просто нажмите Refresh в My Apps.
+- На бесплатном Apple ID одновременно можно подписать не больше 3 приложений и
+  10 App ID в неделю.
+- Bundle ID приложения — `com.dnevnik.gymcontrol`. Если на телефоне уже стоит
+  сборка с таким же ID из другого источника, удалите её перед установкой; при
+  обновлении через тот же AltStore новая версия встанет поверх старой.
+- **Альтернатива AltStore:** Sideloadly для Windows (<https://sideloadly.io>) —
+  подключить iPhone по кабелю, перетащить IPA, ввести Apple ID, Start.
+- **TrollStore** (если ваша версия iOS им поддерживается) ставит unsigned IPA
+  навсегда и без Apple ID — просто «Open with TrollStore».
+
+---
+
+## Что не удалось сделать в этой среде
+
+- **Собрать IPA локально** — невозможно: на Windows нет Xcode и тулчейна iOS.
+  Поэтому сборка вынесена в GitHub Actions (macOS-раннер) — это штатный и
+  бесплатный способ получить IPA без Mac.
+- **Опубликовать репозиторий на GitHub автоматически** — без ваших учётных данных
+  GitHub создать репозиторий от вашего имени нельзя. Локальный git-репозиторий с
+  готовым коммитом создан; осталось выполнить шаги из раздела «Сборка IPA»
+  (авторизация и один `push`).
+- **Проверить приложение на реальном iPhone/симуляторе** — в этой среде нет iOS.
+  Код проверен синтаксическим разбором Swift, валидацией plist/pbxproj/YAML и
+  модульными тестами JS-моста; если GitHub Actions вдруг найдёт ошибку компиляции,
+  её текст будет в логе шага «Build unsigned app».
+
+---
 
 ## Настройки
-- Точка входа: `AppDelegate.swift` — `startURL` (сайт).
-- Разрешения и отображение: `Dnevnik/Info.plist`.
-- Иконка: `Dnevnik/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`.
+
+| Что | Где |
+|---|---|
+| Адрес сайта | `Dnevnik/SitePolicy.swift` → `startURL` |
+| Домены, открываемые внутри приложения | `Dnevnik/SitePolicy.swift` → `allowedHosts` |
+| Цвета фона / акцента | `Dnevnik/SitePolicy.swift`, `Assets.xcassets` |
+| Bundle ID, версия, номер сборки | `Dnevnik.xcodeproj/project.pbxproj` (`PRODUCT_BUNDLE_IDENTIFIER`, `MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`) |
+| Иконка | `Dnevnik/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` |
+| Разрешения и сцены | `Dnevnik/Info.plist` |
+| Сборка IPA | `.github/workflows/build-ipa.yml` |
+
+Если сайт переедет на другой домен — поменяйте `startURL` и первую строку
+`allowedHosts`. Если у сайта появится новый провайдер входа — добавьте его домен в
+`allowedHosts`.
+
+## Если что-то пошло не так
+
+- **Workflow не появился в Actions** — в репозитории нет файла
+  `.github/workflows/build-ipa.yml` (скрытая папка не загрузилась). Создайте файл
+  вручную через GitHub → Add file → Create new file.
+- **Шаг Build упал** — откройте лог шага «Build unsigned app»: там будет конкретная
+  ошибка Swift/Xcode. Пришлите лог — поправлю.
+- **AltStore пишет «Unable to install» / «Could not find AltServer»** — AltServer
+  должен быть запущен на ПК, телефон в той же сети (или по кабелю), на ПК
+  установлены iCloud/iTunes для Windows.
+- **AltStore пишет «maximum number of apps» / «free developer account»** — удалите
+  лишние приложения из My Apps или подождите неделю; ограничение Apple ID.
+- **Приложение вылетает сразу после запуска** — проверьте, что установлена свежая
+  сборка (версия 1.1.0), и что iOS ≥ 16.
+- **Не приходят уведомления при закрытом приложении** — так и задумано: локальная
+  проверка работает, пока приложение активно. Для фона у сайта есть Telegram-бот
+  уведомлений.
+
+## Если нужен подписанный IPA (без AltStore)
+
+Можно добавить в GitHub Actions подпись через секреты репозитория
+(`P12_BASE64`, `P12_PASSWORD`, `PROVISIONING_PROFILE_BASE64`, `TEAM_ID`, `BUNDLE_ID`)
+и экспорт через `xcodebuild -exportArchive` / `fastlane`. Для установки через AltStore
+это не нужно — AltStore подписывает IPA сам.

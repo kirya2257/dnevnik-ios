@@ -1,0 +1,86 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Can be pinned to a specific image (for example `macos-15`) if needed.
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Dnevnik.xcodeproj \
+            -scheme Dnevnik \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            clean build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -type d -name '*.app' -print -quit)"
+          if [ -z "$APP" ]; then
+            echo "Dnevnik.app was not produced by the build" >&2
+            exit 1
+          fi
+          rm -rf Payload Dnevnik-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Dnevnik-unsigned.ipa Payload
+          unzip -l Dnevnik-unsigned.ipa > ipa-contents.txt
+          grep -q 'Payload/Dnevnik.app/Dnevnik' ipa-contents.txt
+          rm -f ipa-contents.txt
+          ls -lh Dnevnik-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dnevnik-unsigned-ipa
+          path: Dnevnik-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      # Every successful build also refreshes a rolling release, so the iPhone can
+      # download the latest IPA from a permanent link:
+      # https://github.com/<owner>/<repo>/releases/latest/download/Dnevnik-unsigned.ipa
+      - name: Publish rolling release (latest IPA)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="ios-latest"
+          TITLE="Дневник iOS — последняя сборка"
+          NOTES="Unsigned IPA (arm64, iOS 16+). Установка: AltStore / Sideloadly. Коммит: ${GITHUB_SHA}."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Dnevnik-unsigned.ipa --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" Dnevnik-unsigned.ipa --title "$TITLE" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
