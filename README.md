@@ -206,15 +206,15 @@ C:\Users\kiryvoid\tools\git\cmd\git.exe push
   Код проверен синтаксическим разбором Swift, валидацией plist/pbxproj/YAML и
   тестами JS-моста; компиляция и сборка проверяются в GitHub Actions (лог шага
   «Build unsigned app»).
-- **Получить IPA сразу** — на момент подготовки проекта GitHub не выдал ни один
-  macOS-раннер: задания принимались в очередь, но через 15 минут отменялись с
-  ошибкой «The job was not acquired by Runner of type hosted even after multiple
-  attempts» (пробовали `macos-latest`, `macos-15-intel`, `macos-26-intel`,
-  `macos-26`, `macos-15`, `xcode-27`). Это ограничение доступности macOS-раннеров
-  GitHub, а не ошибка проекта. Workflow и репозиторий готовы: достаточно перезапустить
-  сборку (Actions → Build iOS IPA → Run workflow) или выполнить
-  `gh workflow run build-ipa.yml -R kirya2257/dnevnik-ios`, когда раннеры
-  освободятся, — IPA появится в релизе `ios-latest` по ссылке выше.
+- **Получить IPA сразу** — не вышло: GitHub часами не выдавал macOS-раннер,
+  задания через 15 минут отменялись с ошибкой «The job was not acquired by Runner
+  of type hosted even after multiple attempts». Помог ежечасный авто-ретрай
+  (`.github/workflows/retry-ipa.yml`): сборка `51672564028` успешно прошла на
+  `macos-15-intel` за 7 мин 46 с, IPA опубликован в релизе `ios-latest`
+  (`Dnevnik-unsigned.ipa`, 303 КБ, arm64, iOS 16+). Файл проверен: внутри
+  `Payload/Dnevnik.app` с исполняемым файлом `Dnevnik`, версия 1.1.0 (build 2).
+  Сам авто-ретрай после публикации IPA больше ничего не запускает и отключён в
+  Actions. Если сборка снова понадобится, запускайте `Build iOS IPA` вручную.
 
 ---
 
@@ -229,6 +229,7 @@ C:\Users\kiryvoid\tools\git\cmd\git.exe push
 | Иконка | `Dnevnik/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` |
 | Разрешения и сцены | `Dnevnik/Info.plist` |
 | Сборка IPA | `.github/workflows/build-ipa.yml` |
+| Авто-повтор сборки при нехватке macOS-раннеров | `.github/workflows/retry-ipa.yml` |
 
 Если сайт переедет на другой домен — поменяйте `startURL` и первую строку
 `allowedHosts`. Если у сайта появится новый провайдер входа — добавьте его домен в
