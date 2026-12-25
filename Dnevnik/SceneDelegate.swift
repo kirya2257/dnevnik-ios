@@ -15,5 +15,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = WebViewController()
         self.window = window
         window.makeKeyAndVisible()
+        Haptics.prepare()
+        LaunchAnimationView.present(in: window)
     }
 }

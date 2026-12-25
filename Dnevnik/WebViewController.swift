@@ -276,6 +276,7 @@ final class WebViewController: UIViewController {
     // MARK: Popups (VK ID / Mail.ru sign-in)
 
     private func presentPopup(_ popup: PopupViewController) {
+        Haptics.popupOpen()
         popup.onClose = { [weak self] in
             self?.dismissPopup(animated: true)
         }

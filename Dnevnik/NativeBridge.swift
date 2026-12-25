@@ -76,6 +76,13 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             replyHandler(nil, nil)
 
+        case "haptic":
+            let kind = body["type"] as? String ?? body["kind"] as? String ?? "popup"
+            DispatchQueue.main.async {
+                Haptics.trigger(kind)
+            }
+            replyHandler(nil, nil)
+
         default:
             replyHandler(nil, "Unknown action: \(action)")
         }
@@ -92,6 +99,8 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     ///    stand-in is provided so the site's notification helper keeps working.
     /// 4. Theme changes (`data-theme` / `meta[name=theme-color]`) are reported so the
     ///    status bar, background and native UI follow the site's light/dark theme.
+    /// 5. `window.DnevnikNative.haptic('popup')` plays a subtle native haptic when the
+    ///    site opens a popup / mini-window (grade distribution, subject marks, prompts).
     ///
     /// Every step is wrapped in try/catch: the page can never break because of the bridge.
     static let documentStartScript = """
@@ -114,6 +123,17 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
           } catch (err) { /* native side is unavailable */ }
           return Promise.resolve(null);
         }
+
+        // Native helpers for the site: haptic feedback for popups/mini-windows and
+        // a flag so the page can tell it runs inside the iOS app.
+        try {
+          window.DnevnikNative = {
+            isApp: true,
+            haptic: function (kind) {
+              send({ action: 'haptic', type: String(kind || 'popup') });
+            }
+          };
+        } catch (err) {}
 
         // 0. Dnevnik OAuth capture. The implicit flow finishes either on our own
         // callback (redirect_uri) or on login.dnevnik.ru/oauth2/... with
