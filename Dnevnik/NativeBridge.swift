@@ -14,6 +14,10 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// Called on the main thread whenever the site switches between light and dark.
     var onThemeChange: ((_ isDark: Bool, _ backgroundColor: UIColor?) -> Void)?
 
+    /// Called when Dnevnik's implicit OAuth finishes with `#access_token=…`
+    /// (for example on login.dnevnik.ru/oauth2/Authorization/Result).
+    var onOAuthToken: ((_ fragment: String) -> Void)?
+
     /// The web view that hosts the diary itself. Sign-in popups share the same
     /// content controller (and therefore this bridge), but their pages must not
     /// drive the theme of the main screen.
@@ -51,6 +55,17 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
                 tag: body["tag"] as? String ?? "",
                 url: body["url"] as? String ?? "index.html"
             )
+            replyHandler(true, nil)
+
+        case "oauthToken":
+            let fragment = body["fragment"] as? String ?? ""
+            guard !fragment.isEmpty else {
+                replyHandler(nil, "Empty OAuth fragment")
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.onOAuthToken?(fragment)
+            }
             replyHandler(true, nil)
 
         case "theme":
@@ -99,6 +114,33 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
           } catch (err) { /* native side is unavailable */ }
           return Promise.resolve(null);
         }
+
+        // 0. Dnevnik OAuth capture. The implicit flow finishes either on our own
+        // callback (redirect_uri) or on login.dnevnik.ru/oauth2/... with
+        // access_token=... in the URL. In the second case hand the fragment to
+        // native, which reopens our callback.html with it so the site can store
+        // the token and finish sign-in inside the app.
+        (function () {
+          try {
+            var host = String(location.hostname || '').toLowerCase();
+            if (host !== 'dnevnik.ru' && host.slice(-11) !== '.dnevnik.ru') return;
+            var sent = '';
+            function grabOAuthToken() {
+              var hash = String(location.hash || '');
+              var search = String(location.search || '');
+              var fragment = '';
+              if (hash.indexOf('access_token=') >= 0) fragment = hash;
+              else if (search.indexOf('access_token=') >= 0) {
+                fragment = '#' + (search.charAt(0) === '?' ? search.slice(1) : search);
+              }
+              if (!fragment || fragment === sent) return;
+              sent = fragment;
+              send({ action: 'oauthToken', fragment: fragment });
+            }
+            grabOAuthToken();
+            window.addEventListener('hashchange', grabOAuthToken);
+          } catch (err) { /* never break the page */ }
+        })();
 
         function normalizeStatus(value) {
           return value === 'granted' || value === 'denied' ? value : 'default';

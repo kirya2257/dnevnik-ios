@@ -5,7 +5,7 @@ enum SitePolicy {
     static let startURL = URL(string: "https://dnevnik.gymcontrol.workers.dev/")!
 
     /// The diary itself plus every host its sign-in flows pass through.
-    /// Everything else (homework links, the token site, Telegram `t.me` links) opens outside.
+    /// Everything else (homework links, Telegram `t.me` links) opens outside.
     static let allowedHosts: [String] = [
         "dnevnik.gymcontrol.workers.dev",
         "dnevnik.ru",       // login.dnevnik.ru, api.dnevnik.ru, ESIA redirect

@@ -102,6 +102,9 @@ final class WebViewController: UIViewController {
         bridge.onThemeChange = { [weak self] isDark, color in
             self?.applyTheme(isDark: isDark, backgroundColor: color)
         }
+        bridge.onOAuthToken = { [weak self] fragment in
+            self?.finishOAuthInApp(fragment)
+        }
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
             let value = Float(webView.estimatedProgress)
@@ -152,6 +155,20 @@ final class WebViewController: UIViewController {
         webView.load(URLRequest(url: url))
     }
 
+    /// Dnevnik's implicit OAuth can finish on login.dnevnik.ru/oauth2/... with
+    /// `#access_token=…` in the URL. Reopen our callback page with that fragment so
+    /// the site validates `state` and stores the token in its own localStorage.
+    private func finishOAuthInApp(_ fragment: String) {
+        var part = fragment
+        if part.hasPrefix("?") {
+            part = "#" + String(part.dropFirst())
+        } else if !part.hasPrefix("#") {
+            part = "#" + part
+        }
+        guard let target = URL(string: "callback.html" + part, relativeTo: SitePolicy.startURL)?.absoluteURL else { return }
+        load(target)
+    }
+
     private func setProgressVisible(_ visible: Bool) {
         progressBar.alpha = visible ? 1 : 0
         if !visible {
@@ -195,7 +212,7 @@ final class WebViewController: UIViewController {
     }
 
     /// Opens links that are not part of the diary in Safari or the matching app
-    /// (Telegram `t.me` links, the token site, homework links, `mailto:` and so on).
+    /// (Telegram `t.me` links, homework links, `mailto:` and so on).
     /// `UIApplication.open` does not require `canOpenURL` or `LSApplicationQueriesSchemes`.
     private func openExternally(_ url: URL) {
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
@@ -389,7 +406,7 @@ extension WebViewController: WKUIDelegate {
         let scheme = url.scheme?.lowercased() ?? ""
 
         // `target="_blank"` links in the diary itself: diary pages stay in the main
-        // web view, everything else (Telegram, token site, homework links) opens in
+        // web view, everything else (Telegram, homework links) opens in
         // Safari / the matching app. Links clicked inside a frame (the VK ID widget)
         // and `window.open(...)` calls are handled below as popups.
         if navigationAction.navigationType == .linkActivated, navigationAction.sourceFrame.isMainFrame {

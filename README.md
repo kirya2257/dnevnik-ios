@@ -2,7 +2,7 @@
 
 Нативная обёртка над **https://dnevnik.gymcontrol.workers.dev/** на `WKWebView`.
 Внутри — тот же сайт: Liquid Glass, переходы, чаты, итоговые, уведомления.
-Версия 1.1.0 (build 2), iPhone, iOS 16+.
+Версия 1.2.0 (build 3), iPhone, iOS 16+.
 
 - Репозиторий: <https://github.com/kirya2257/dnevnik-ios>
 - Последняя сборка IPA: <https://github.com/kirya2257/dnevnik-ios/releases/latest/download/Dnevnik-unsigned.ipa>
@@ -58,8 +58,16 @@ ios/
   - страницы Дневника и его провайдеров входа открываются внутри;
   - Telegram (`t.me`) открывается в приложении Telegram (раньше `t.me` был в списке
     «внутренних» и открывался веб-страницей внутри обёртки);
-  - сайт получения токена и ссылки на домашние задания уходят в Safari;
+  - внешние ссылки (например, домашние задания) уходят в Safari;
   - `mailto:`, `tel:` и другие схемы открываются системой.
+- **Вход через Дневник.ру / Госуслуги стал бесшовным.** OAuth идёт без
+  `redirect_uri`, поэтому после «Разрешить» Дневник.ру открывает
+  `login.dnevnik.ru/oauth2/Authorization/Result#access_token=…`. Внедрённый в
+  `NativeBridge.documentStartScript` перехватчик замечает `access_token` во
+  фрагменте (в том числе при `hashchange`) и передаёт его нативу; контроллер
+  открывает `callback.html#access_token=…`, сайт проверяет `state`, сохраняет
+  токен и сразу показывает дневник. Ручной путь «Получить токен вручную» в
+  приложении тоже возвращает в аккаунт автоматически.
 - Попапы входа **VK ID / Mail.ru** теперь настоящие: под `window.open()` создаётся
   дочерний `WKWebView` с конфигурацией WebKit и показывается шторкой, поэтому
   `window.opener` и `postMessage` работают, а `window.close()` с callback-страницы
@@ -212,7 +220,7 @@ C:\Users\kiryvoid\tools\git\cmd\git.exe push
   (`.github/workflows/retry-ipa.yml`): сборка `51672564028` успешно прошла на
   `macos-15-intel` за 7 мин 46 с, IPA опубликован в релизе `ios-latest`
   (`Dnevnik-unsigned.ipa`, 303 КБ, arm64, iOS 16+). Файл проверен: внутри
-  `Payload/Dnevnik.app` с исполняемым файлом `Dnevnik`, версия 1.1.0 (build 2).
+  `Payload/Dnevnik.app` с исполняемым файлом `Dnevnik`, версия 1.2.0 (build 3).
   Сам авто-ретрай после публикации IPA больше ничего не запускает и отключён в
   Actions. Если сборка снова понадобится, запускайте `Build iOS IPA` вручную.
 
@@ -258,7 +266,7 @@ C:\Users\kiryvoid\tools\git\cmd\git.exe push
 - **AltStore пишет «maximum number of apps» / «free developer account»** — удалите
   лишние приложения из My Apps или подождите неделю; ограничение Apple ID.
 - **Приложение вылетает сразу после запуска** — проверьте, что установлена свежая
-  сборка (версия 1.1.0), и что iOS ≥ 16.
+  сборка (версия 1.2.0), и что iOS ≥ 16.
 - **Не приходят уведомления при закрытом приложении** — так и задумано: локальная
   проверка работает, пока приложение активно. Для фона у сайта есть Telegram-бот
   уведомлений.
