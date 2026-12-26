@@ -18,6 +18,8 @@ final class WebViewController: UIViewController {
     private var lastRequestedURL: URL = SitePolicy.startURL
     private var lastFailedURL: URL?
     private var isDarkTheme = false
+    private var launchCompleted = false
+    private var launchFallback: DispatchWorkItem?
 
     // MARK: Lifecycle
 
@@ -105,6 +107,9 @@ final class WebViewController: UIViewController {
         bridge.onOAuthToken = { [weak self] fragment in
             self?.finishOAuthInApp(fragment)
         }
+        bridge.onReady = { [weak self] in
+            self?.completeLaunch()
+        }
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
             let value = Float(webView.estimatedProgress)
@@ -145,6 +150,43 @@ final class WebViewController: UIViewController {
             errorOverlay.topAnchor.constraint(equalTo: view.topAnchor),
             errorOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
+
+    // MARK: Launch screen & safe area
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        pushSafeAreaInsets()
+    }
+
+    /// Передаёт в страницу высоту верхней safe-area (Dynamic Island / статус-бар),
+    /// чтобы шапка и контент не заезжали под системные элементы.
+    private func pushSafeAreaInsets() {
+        guard let webView = webView else { return }
+        let top = max(view.safeAreaInsets.top, 0)
+        let js = "window.DnevnikNative && window.DnevnikNative.setSafeTop && window.DnevnikNative.setSafeTop(\(top));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// Прячет экран запуска, когда страница реально отрисована (или по фолбэку).
+    private func completeLaunch() {
+        launchFallback?.cancel()
+        launchFallback = nil
+        guard !launchCompleted else { return }
+        launchCompleted = true
+        LaunchAnimationView.complete(in: view.window)
+    }
+
+    /// Страховка: если страница так и не прислала `ready`, экран запуска всё равно
+    /// плавно уходит, чтобы приложение никогда не «залипало» на анимации.
+    private func scheduleLaunchFallback() {
+        guard !launchCompleted else { return }
+        launchFallback?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.completeLaunch()
+        }
+        launchFallback = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: work)
     }
 
     // MARK: Loading helpers
@@ -244,6 +286,7 @@ final class WebViewController: UIViewController {
         if isURLError && code == .cancelled { return }
         if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
 
+        completeLaunch()
         lastFailedURL = lastRequestedURL
 
         let offlineCodes: [URLError.Code] = [
@@ -330,6 +373,9 @@ extension WebViewController: WKNavigationDelegate {
         setProgressVisible(false)
         refreshControl.endRefreshing()
         errorOverlay.hide(animated: true)
+        pushSafeAreaInsets()
+        // Экран запуска убирается по `ready` из JS; фолбэк — если страница молчит.
+        scheduleLaunchFallback()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

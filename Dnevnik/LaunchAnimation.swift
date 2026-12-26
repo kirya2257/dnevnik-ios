@@ -169,8 +169,13 @@ enum Haptics {
 // MARK: - Launch animation
 
 /// Экран запуска поверх окна: шесть деталей логотипа (синяя «D» и пять
-/// разноцветных пальцев) слетаются из сторон, собираются в ладонь и мягко
-/// «дышат» под тактильные щелчки. Длится около 1,4 с и сама убирается.
+/// разноцветных пальцев) слетаются из сторон, собираются в ладонь, а затем
+/// бесконечно и бесшовно «дышат» — пока страница не загрузится по-настоящему.
+///
+/// Циклы не имеют стыков: сборка → плавное дыхание масштаба (autoreverse),
+/// лёгкое покачивание, медленная орбита и расходящиеся пульс-кольца.
+/// Экран убирается только через `complete(in:)`: по `ready` из JS или по
+/// фолбэку из `WebViewController`, если страница так и не ответила.
 final class LaunchAnimationView: UIView {
 
     private struct PieceSpec {
@@ -185,6 +190,7 @@ final class LaunchAnimationView: UIView {
     }
 
     private static let canvas: CGFloat = 1024
+    private static weak var current: LaunchAnimationView?
 
     // Координаты деталей — в долях от квадрата 1024×1024 исходного логотипа.
     private static let specs: [PieceSpec] = [
@@ -208,10 +214,15 @@ final class LaunchAnimationView: UIView {
 
     private let glowView = UIView()
     private let glowLayer = CAGradientLayer()
+    private let pulseHost = UIView()
+    private let orbitLayer = CAShapeLayer()
+    private let pulseLayerA = CAShapeLayer()
+    private let pulseLayerB = CAShapeLayer()
     private let stage = UIView()
     private var pieceViews: [UIImageView] = []
     private var baseStageTransform: CGAffineTransform = .identity
     private var hasStarted = false
+    private var isFinishing = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -226,11 +237,29 @@ final class LaunchAnimationView: UIView {
     /// Показывает анимацию поверх окна и запускает её на следующем тике
     /// run loop, чтобы первый кадр (цвет системного Launch Screen) успел смениться.
     static func present(in window: UIWindow) {
+        if let existing = current, existing.superview != nil {
+            window.bringSubviewToFront(existing)
+            return
+        }
         let overlay = LaunchAnimationView(frame: window.bounds)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         window.addSubview(overlay)
+        current = overlay
         DispatchQueue.main.async {
             overlay.play()
+        }
+    }
+
+    /// Плавно убирает экран запуска. Можно звать сколько угодно раз и из любого потока.
+    static func complete(in window: UIWindow? = nil) {
+        DispatchQueue.main.async {
+            if let overlay = current {
+                overlay.finish()
+                return
+            }
+            if let window = window {
+                window.subviews.compactMap { $0 as? LaunchAnimationView }.forEach { $0.finish() }
+            }
         }
     }
 
@@ -245,6 +274,19 @@ final class LaunchAnimationView: UIView {
         glowLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
         glowView.layer.addSublayer(glowLayer)
         addSubview(glowView)
+
+        pulseHost.isUserInteractionEnabled = false
+        pulseHost.alpha = 0
+        for layer in [orbitLayer, pulseLayerA, pulseLayerB] {
+            layer.fillColor = UIColor.clear.cgColor
+            layer.lineCap = .round
+            pulseHost.layer.addSublayer(layer)
+        }
+        orbitLayer.lineWidth = 2
+        orbitLayer.lineDashPattern = [3, 9]
+        pulseLayerA.lineWidth = 1.5
+        pulseLayerB.lineWidth = 1.5
+        addSubview(pulseHost)
 
         stage.isUserInteractionEnabled = false
         stage.bounds = CGRect(x: 0, y: 0, width: Self.canvas, height: Self.canvas)
@@ -277,6 +319,22 @@ final class LaunchAnimationView: UIView {
         glowView.center = center
         glowLayer.frame = glowView.bounds
         glowLayer.cornerRadius = glowSide / 2
+
+        let orbit = side * 1.34
+        pulseHost.bounds = CGRect(x: 0, y: 0, width: orbit, height: orbit)
+        pulseHost.center = center
+        if pulseHost.layer.animation(forKey: "dn.loop.spin") == nil {
+            pulseHost.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            pulseHost.layer.position = center
+        } else {
+            pulseHost.layer.position = center
+        }
+        let ringPath = UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: orbit, height: orbit).insetBy(dx: 4, dy: 4)).cgPath
+        for layer in [orbitLayer, pulseLayerA, pulseLayerB] {
+            layer.frame = pulseHost.bounds
+            layer.path = ringPath
+        }
+
         updateGlowColors()
         if !hasStarted {
             baseStageTransform = CGAffineTransform(scaleX: scale, y: scale)
@@ -290,6 +348,9 @@ final class LaunchAnimationView: UIView {
         let inner = SitePolicy.accentColor.withAlphaComponent(isDark ? 0.40 : 0.22)
         let outer = SitePolicy.accentColor.withAlphaComponent(0)
         glowLayer.colors = [inner.cgColor, outer.cgColor]
+        orbitLayer.strokeColor = SitePolicy.accentColor.withAlphaComponent(isDark ? 0.62 : 0.5).cgColor
+        pulseLayerA.strokeColor = SitePolicy.accentColor.withAlphaComponent(isDark ? 0.55 : 0.42).cgColor
+        pulseLayerB.strokeColor = SitePolicy.accentColor.withAlphaComponent(isDark ? 0.4 : 0.3).cgColor
     }
 
     private func startTransform(for spec: PieceSpec) -> CGAffineTransform {
@@ -316,9 +377,8 @@ final class LaunchAnimationView: UIView {
                 self.stage.alpha = 1
                 self.glowView.alpha = 1
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) { [weak self] in
-                self?.finish()
-            }
+            // Без движения: ждём настоящей загрузки страницы (или фолбэка), без таймера.
+            isUserInteractionEnabled = false
             return
         }
 
@@ -330,6 +390,7 @@ final class LaunchAnimationView: UIView {
         glowView.alpha = 0
         glowView.transform = CGAffineTransform(scaleX: 0.72, y: 0.72)
         stage.transform = baseStageTransform
+        isUserInteractionEnabled = false
 
         Haptics.launchAssembly(landingTimes: specs.map { $0.landingTime })
 
@@ -360,18 +421,79 @@ final class LaunchAnimationView: UIView {
             self.glowView.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.08) { [weak self] in
-            self?.finish()
+        // После сборки — бесконечный бесшовный цикл, пока страница не готова.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) { [weak self] in
+            self?.beginLoop()
+        }
+    }
+
+    /// Бесконечный цикл: дыхание масштаба + покачивание + медленная орбита +
+    /// расходящиеся пульс-кольца. Все анимации autoreverse/repeat, поэтому
+    /// между циклами нет ни скачков, ни стыков.
+    private func beginLoop() {
+        guard superview != nil, !isFinishing, hasStarted else { return }
+        let base = baseStageTransform
+
+        UIView.animate(withDuration: 1.75, delay: 0.02, options: [.repeat, .autoreverse, .curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]) {
+            self.stage.transform = base.scaledBy(x: 1.035, y: 1.035)
+            self.glowView.transform = CGAffineTransform(scaleX: 1.24, y: 1.24)
+        }
+        UIView.animate(withDuration: 1.35, delay: 0.02, options: [.repeat, .autoreverse, .curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]) {
+            self.glowView.alpha = 0.58
+        }
+
+        let sway = CABasicAnimation(keyPath: "transform.rotation.z")
+        sway.fromValue = -0.04
+        sway.toValue = 0.04
+        sway.duration = 2.6
+        sway.autoreverses = true
+        sway.repeatCount = .infinity
+        sway.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        stage.layer.add(sway, forKey: "dn.loop.sway")
+
+        pulseHost.alpha = 1
+        pulseHost.layer.position = stage.center
+        pulseHost.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0
+        spin.toValue = CGFloat.pi * 2
+        spin.duration = 18
+        spin.repeatCount = .infinity
+        pulseHost.layer.add(spin, forKey: "dn.loop.spin")
+
+        for (index, layer) in [pulseLayerA, pulseLayerB].enumerated() {
+            let group = CAAnimationGroup()
+            let scale = CABasicAnimation(keyPath: "transform.scale")
+            scale.fromValue = 0.82
+            scale.toValue = 1.46
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.9
+            fade.toValue = 0
+            group.animations = [scale, fade]
+            group.duration = 2.9
+            group.beginTime = CACurrentMediaTime() + Double(index) * 1.45
+            group.repeatCount = .infinity
+            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            group.isRemovedOnCompletion = false
+            layer.add(group, forKey: "dn.loop.pulse")
         }
     }
 
     private func finish() {
-        guard superview != nil else { return }
-        UIView.animate(withDuration: 0.34, delay: 0, options: [.curveEaseIn, .allowUserInteraction]) {
+        guard superview != nil, !isFinishing else { return }
+        isFinishing = true
+        stage.layer.removeAllAnimations()
+        pulseHost.layer.removeAllAnimations()
+        glowView.layer.removeAllAnimations()
+        UIView.animate(withDuration: 0.46, delay: 0, options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]) {
             self.alpha = 0
-            self.stage.transform = self.baseStageTransform.scaledBy(x: 1.06, y: 1.06)
+            self.stage.transform = self.baseStageTransform.scaledBy(x: 1.07, y: 1.07)
+            self.pulseHost.transform = CGAffineTransform(scaleX: 1.1, y: 1.1)
+            self.pulseHost.alpha = 0
+            self.glowView.alpha = 0
         } completion: { _ in
             self.removeFromSuperview()
+            if LaunchAnimationView.current === self { LaunchAnimationView.current = nil }
         }
     }
 }

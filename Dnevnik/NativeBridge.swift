@@ -18,6 +18,10 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// (for example on login.dnevnik.ru/oauth2/Authorization/Result).
     var onOAuthToken: ((_ fragment: String) -> Void)?
 
+    /// Called when the page reports that the first screen is painted (`ready`),
+    /// so the native launch animation can gracefully fade away.
+    var onReady: (() -> Void)?
+
     /// The web view that hosts the diary itself. Sign-in popups share the same
     /// content controller (and therefore this bridge), but their pages must not
     /// drive the theme of the main screen.
@@ -83,6 +87,12 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             replyHandler(nil, nil)
 
+        case "ready":
+            DispatchQueue.main.async { [weak self] in
+                self?.onReady?()
+            }
+            replyHandler(true, nil)
+
         default:
             replyHandler(nil, "Unknown action: \(action)")
         }
@@ -124,14 +134,31 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
           return Promise.resolve(null);
         }
 
-        // Native helpers for the site: haptic feedback for popups/mini-windows and
-        // a flag so the page can tell it runs inside the iOS app.
+        // Native helpers for the site: haptic feedback for popups/mini-windows,
+        // a flag so the page can tell it runs inside the iOS app, `ready` so the
+        // native launch animation only fades after the first screen is painted,
+        // and `setSafeTop` which injects the status-bar / Dynamic Island height.
         try {
+          var safeTop = 0;
+          function applySafeTop(px) {
+            var value = Number(px);
+            if (!isFinite(value) || value < 0) value = 0;
+            safeTop = value;
+            try {
+              if (window.DnevnikNative) window.DnevnikNative.safeTop = value;
+              if (root && root.style) root.style.setProperty('--dn-safe-top', value + 'px');
+            } catch (err) {}
+          }
           window.DnevnikNative = {
             isApp: true,
+            safeTop: 0,
             haptic: function (kind) {
               send({ action: 'haptic', type: String(kind || 'popup') });
-            }
+            },
+            ready: function () {
+              send({ action: 'ready' });
+            },
+            setSafeTop: applySafeTop
           };
         } catch (err) {}
 
