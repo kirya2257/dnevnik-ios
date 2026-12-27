@@ -9,7 +9,6 @@ final class WebViewController: UIViewController {
     private var webView: WKWebView!
     private let progressBar = UIProgressView(progressViewStyle: .bar)
     private let errorOverlay = ErrorOverlayView(frame: .zero)
-    private let refreshControl = UIRefreshControl()
 
     private var progressObservation: NSKeyValueObservation?
     private var popupController: PopupViewController?
@@ -86,8 +85,9 @@ final class WebViewController: UIViewController {
         webView.scrollView.alwaysBounceVertical = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.keyboardDismissMode = .interactive
-        webView.scrollView.refreshControl = refreshControl
-        refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
+        // Обновление страницы жестом «потянуть вниз» внутри приложения отключено:
+        // данные обновляются кнопкой в интерфейсе, без перезагрузки страницы.
+        webView.scrollView.refreshControl = nil
         webView.underPageBackgroundColor = SitePolicy.lightBackground
         view.addSubview(webView)
 
@@ -186,7 +186,9 @@ final class WebViewController: UIViewController {
             self?.completeLaunch()
         }
         launchFallback = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: work)
+        // запуск не дольше ~3 секунд: даже если страница молчит, экран запуска
+        // начинает уходить через 2.4 с (плавное скрытие занимает ещё ~0.46 с)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
     }
 
     // MARK: Loading helpers
@@ -215,14 +217,6 @@ final class WebViewController: UIViewController {
         progressBar.alpha = visible ? 1 : 0
         if !visible {
             progressBar.setProgress(0, animated: false)
-        }
-    }
-
-    @objc private func handleRefresh() {
-        if webView.url != nil {
-            webView.reload()
-        } else {
-            load(SitePolicy.startURL)
         }
     }
 
@@ -371,7 +365,6 @@ extension WebViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         progressBar.setProgress(1, animated: false)
         setProgressVisible(false)
-        refreshControl.endRefreshing()
         errorOverlay.hide(animated: true)
         pushSafeAreaInsets()
         // Экран запуска убирается по `ready` из JS; фолбэк — если страница молчит.
@@ -380,13 +373,11 @@ extension WebViewController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         setProgressVisible(false)
-        refreshControl.endRefreshing()
         presentLoadError(for: error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         setProgressVisible(false)
-        refreshControl.endRefreshing()
         presentLoadError(for: error)
     }
 
@@ -394,7 +385,6 @@ extension WebViewController: WKNavigationDelegate {
     /// brings the diary back instead of leaving a blank screen.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         setProgressVisible(false)
-        refreshControl.endRefreshing()
         if webView.url != nil {
             webView.reload()
         } else {
