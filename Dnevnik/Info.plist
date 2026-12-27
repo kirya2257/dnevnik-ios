@@ -61,5 +61,7 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<false/>
 	</dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID используется для разблокировки дневника при запуске приложения.</string>
 </dict>
 </plist>

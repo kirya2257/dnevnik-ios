@@ -1,3 +1,4 @@
+import LocalAuthentication
 import UIKit
 import WebKit
 
@@ -9,6 +10,7 @@ final class WebViewController: UIViewController {
     private var webView: WKWebView!
     private let progressBar = UIProgressView(progressViewStyle: .bar)
     private let errorOverlay = ErrorOverlayView(frame: .zero)
+    private let lockOverlay = LockOverlayView(frame: .zero)
 
     private var progressObservation: NSKeyValueObservation?
     private var popupController: PopupViewController?
@@ -20,6 +22,11 @@ final class WebViewController: UIViewController {
     private var launchCompleted = false
     private var launchFallback: DispatchWorkItem?
 
+    // Блокировка при запуске: Face ID / Touch ID с откатом на код-пароль устройства
+    private var isLocked = true
+    private var isAuthenticating = false
+    private var didStartLaunchLock = false
+
     // MARK: Lifecycle
 
     override func viewDidLoad() {
@@ -29,6 +36,7 @@ final class WebViewController: UIViewController {
         configureWebView()
         configureProgressBar()
         configureErrorOverlay()
+        configureLockOverlay()
 
         lastRequestedURL = SitePolicy.startURL
         webView.load(URLRequest(url: SitePolicy.startURL))
@@ -41,6 +49,7 @@ final class WebViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         consumePendingNotificationIfNeeded()
+        startLaunchLockIfNeeded()
     }
 
     override func didReceiveMemoryWarning() {
@@ -150,6 +159,128 @@ final class WebViewController: UIViewController {
             errorOverlay.topAnchor.constraint(equalTo: view.topAnchor),
             errorOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
+
+    // MARK: Launch lock (Face ID / Touch ID / код-пароль устройства)
+
+    private func configureLockOverlay() {
+        lockOverlay.translatesAutoresizingMaskIntoConstraints = false
+        lockOverlay.isHidden = true
+        lockOverlay.alpha = 0
+        lockOverlay.onUnlock = { [weak self] in
+            self?.requestUnlock()
+        }
+        view.addSubview(lockOverlay)
+
+        NSLayoutConstraint.activate([
+            lockOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            lockOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            lockOverlay.topAnchor.constraint(equalTo: view.topAnchor),
+            lockOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    /// При запуске приложение остаётся за замком, пока Face ID (или код-пароль
+    /// устройства) не подтвердит личность. Если на устройстве не задан код-пароль
+    /// и биометрия недоступна, не запираем приложение навсегда — открываем сразу.
+    private func startLaunchLockIfNeeded() {
+        guard !didStartLaunchLock else { return }
+        didStartLaunchLock = true
+
+        let context = LAContext()
+        var authError: NSError?
+        let canAuth = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError)
+        if !canAuth {
+            let code = (authError as? LAError)?.code
+            if code != .passcodeNotSet && code != .biometryNotAvailable && code != .biometryNotEnrolled {
+                // Неожиданная ошибка (например, сбой биометрии) — всё равно пробуем
+                // показать системный запрос, а не открывать приложение молча.
+                showLockOverlay(biometry: context.biometryType)
+                requestUnlock()
+                return
+            }
+            unlockImmediately()
+            return
+        }
+
+        showLockOverlay(biometry: context.biometryType)
+        // Даём экрану запуска/блокировки отрисоваться до системного запроса Face ID.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            self?.requestUnlock()
+        }
+    }
+
+    private func showLockOverlay(biometry: LABiometryType) {
+        webView.isHidden = true
+        lockOverlay.setBiometry(biometry)
+        lockOverlay.resetMessage()
+        lockOverlay.show()
+    }
+
+    private func requestUnlock() {
+        guard isLocked, !isAuthenticating else { return }
+
+        let context = LAContext()
+        context.localizedCancelTitle = "Отмена"
+
+        var authError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            // Для .deviceOwnerAuthentication политика недоступна, только если на
+            // устройстве не задан код-пароль (или совсем нет биометрии и пароля) —
+            // подтверждать личность нечем, поэтому не оставляем пользователя за замком.
+            let code = (authError as? LAError)?.code
+            if code == nil || code == .passcodeNotSet || code == .biometryNotAvailable || code == .biometryNotEnrolled {
+                completeUnlock()
+            } else {
+                lockOverlay.setMessage("Подтверждение недоступно. Попробуйте ещё раз.")
+            }
+            return
+        }
+
+        lockOverlay.setBiometry(context.biometryType)
+        isAuthenticating = true
+        lockOverlay.setBusy(true)
+
+        let reason = "Подтвердите личность, чтобы открыть дневник"
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { [weak self] success, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isAuthenticating = false
+                self.lockOverlay.setBusy(false)
+
+                if success {
+                    self.completeUnlock()
+                    return
+                }
+
+                let code = (error as? LAError)?.code
+                if code == .passcodeNotSet || code == .biometryNotAvailable || code == .biometryNotEnrolled {
+                    // Код-пароль сняли или биометрия стала недоступна — пускаем внутрь.
+                    self.completeUnlock()
+                } else if code == .biometryLockout {
+                    self.lockOverlay.setMessage("Слишком много попыток. Введите код-пароль устройства.")
+                } else if code == .userCancel || code == .systemCancel || code == .appCancel || code == .userFallback {
+                    self.lockOverlay.setMessage("Нажмите «Разблокировать», чтобы открыть дневник.")
+                } else {
+                    self.lockOverlay.setMessage("Не удалось подтвердить личность. Попробуйте ещё раз.")
+                }
+            }
+        }
+    }
+
+    private func unlockImmediately() {
+        isLocked = false
+        lockOverlay.isHidden = true
+        lockOverlay.alpha = 0
+        webView.isHidden = false
+    }
+
+    private func completeUnlock() {
+        guard isLocked else { return }
+        isLocked = false
+        webView.isHidden = false
+        lockOverlay.hide()
+        Haptics.trigger("success")
     }
 
     // MARK: Launch screen & safe area
@@ -621,5 +752,186 @@ private final class ErrorOverlayView: UIView {
 
     @objc private func retryTapped() {
         onRetry?()
+    }
+}
+
+// MARK: - LockOverlayView
+
+/// Экран блокировки при запуске: непрозрачно закрывает приложение, пока
+/// Face ID / Touch ID (или код-пароль устройства) не подтвердят личность.
+private final class LockOverlayView: UIView {
+    var onUnlock: (() -> Void)?
+
+    private let iconHost = LockIconHost(frame: .zero)
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let messageLabel = UILabel()
+    private let unlockButton = UIButton(configuration: .filled())
+    private let hintLabel = UILabel()
+    private var biometry: LABiometryType = .none
+
+    private static let background = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? SitePolicy.darkBackground : SitePolicy.lightBackground
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setUp()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setUp()
+    }
+
+    func show() {
+        guard isHidden else { return }
+        isHidden = false
+        alpha = 0
+        UIView.animate(withDuration: 0.22) { self.alpha = 1 }
+    }
+
+    func hide() {
+        guard !isHidden else { return }
+        UIView.animate(
+            withDuration: 0.24,
+            animations: { self.alpha = 0 },
+            completion: { _ in self.isHidden = true }
+        )
+    }
+
+    func setBiometry(_ type: LABiometryType) {
+        biometry = type
+        let symbol: String
+        switch type {
+        case .faceID:
+            symbol = "faceid"
+        case .touchID:
+            symbol = "touchid"
+        default:
+            symbol = "lock.fill"
+        }
+        let config = UIImage.SymbolConfiguration(pointSize: 40, weight: .regular)
+        iconView.image = UIImage(systemName: symbol, withConfiguration: config) ?? UIImage(systemName: "lock.fill", withConfiguration: config)
+
+        let buttonSymbol = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        unlockButton.configuration?.image = UIImage(systemName: symbol, withConfiguration: buttonSymbol)
+        unlockButton.configuration?.title = type == .none ? "Ввести код-пароль" : "Разблокировать"
+    }
+
+    func setBusy(_ busy: Bool) {
+        unlockButton.configuration?.showsActivityIndicator = busy
+        unlockButton.isEnabled = !busy
+    }
+
+    func setMessage(_ text: String) {
+        hintLabel.text = text
+        hintLabel.isHidden = text.isEmpty
+    }
+
+    func resetMessage() {
+        setMessage("")
+    }
+
+    private func setUp() {
+        backgroundColor = Self.background
+        accessibilityViewIsModal = true
+
+        iconHost.translatesAutoresizingMaskIntoConstraints = false
+        iconHost.layer.cornerRadius = 28
+        iconHost.layer.cornerCurve = .continuous
+        iconHost.clipsToBounds = true
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = .white
+        iconView.contentMode = .scaleAspectFit
+        iconHost.addSubview(iconView)
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.text = "Дневник заблокирован"
+        titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
+        titleLabel.textColor = .label
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
+
+        messageLabel.translatesAutoresizingMaskIntoConstraints = false
+        messageLabel.text = "Подтвердите личность с помощью Face ID или кода-пароля устройства"
+        messageLabel.font = .systemFont(ofSize: 15, weight: .regular)
+        messageLabel.textColor = .secondaryLabel
+        messageLabel.textAlignment = .center
+        messageLabel.numberOfLines = 0
+
+        var configuration = UIButton.Configuration.filled()
+        configuration.title = "Разблокировать"
+        configuration.image = UIImage(systemName: "faceid")
+        configuration.imagePadding = 8
+        configuration.baseBackgroundColor = SitePolicy.accentColor
+        configuration.baseForegroundColor = .white
+        configuration.cornerStyle = .large
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 28, bottom: 12, trailing: 28)
+        unlockButton.translatesAutoresizingMaskIntoConstraints = false
+        unlockButton.configuration = configuration
+        unlockButton.addTarget(self, action: #selector(unlockTapped), for: .touchUpInside)
+
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+        hintLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        hintLabel.textColor = .secondaryLabel
+        hintLabel.textAlignment = .center
+        hintLabel.numberOfLines = 0
+        hintLabel.isHidden = true
+
+        let stack = UIStackView(arrangedSubviews: [iconHost, titleLabel, messageLabel, unlockButton, hintLabel])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 12
+        stack.setCustomSpacing(20, after: iconHost)
+        stack.setCustomSpacing(20, after: messageLabel)
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            iconHost.widthAnchor.constraint(equalToConstant: 92),
+            iconHost.heightAnchor.constraint(equalToConstant: 92),
+            iconView.centerXAnchor.constraint(equalTo: iconHost.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconHost.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 44),
+            iconView.heightAnchor.constraint(equalToConstant: 44),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -32),
+            messageLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
+            hintLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
+        ])
+    }
+
+    @objc private func unlockTapped() {
+        onUnlock?()
+    }
+}
+
+/// Градиентная плашка с иконкой замка / Face ID.
+private final class LockIconHost: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    private var gradientLayer: CAGradientLayer { layer as! CAGradientLayer }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        configure()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configure()
+    }
+
+    private func configure() {
+        gradientLayer.colors = [
+            UIColor(red: 63.0 / 255.0, green: 109.0 / 255.0, blue: 246.0 / 255.0, alpha: 1).cgColor,
+            UIColor(red: 122.0 / 255.0, green: 92.0 / 255.0, blue: 255.0 / 255.0, alpha: 1).cgColor,
+        ]
+        gradientLayer.startPoint = CGPoint(x: 0, y: 0)
+        gradientLayer.endPoint = CGPoint(x: 1, y: 1)
     }
 }
