@@ -33,7 +33,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// `dnevnik://home` — показать главную страницу дневника.
     private func handle(_ url: URL) {
         guard url.scheme?.lowercased() == "dnevnik" else { return }
-        guard let controller = window?.rootViewController as? WebViewController, controller.isViewLoaded else { return }
+        guard let controller = window?.rootViewController as? WebViewController else { return }
+        // При холодном старте вью может ещё не успеть загрузиться — форсируем,
+        // чтобы `openHome()` либо запомнил переход до разблокировки, либо выполнил его.
+        controller.loadViewIfNeeded()
         controller.openHome()
     }
 }

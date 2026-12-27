@@ -58,8 +58,12 @@ final class LiveActivityController {
         update(from: Data(json.utf8))
     }
 
-    /// Принимает уже разобранный словарь от JS-моста.
+    /// Принимает словарь от JS-моста или JSON-строку (на случай строкового payload).
     func update(from payload: Any) {
+        if let json = payload as? String {
+            update(from: Data(json.utf8))
+            return
+        }
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
         update(from: data)
