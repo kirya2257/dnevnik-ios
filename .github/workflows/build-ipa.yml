@@ -63,6 +63,8 @@ jobs:
           zip -qry Dnevnik-unsigned.ipa Payload
           unzip -l Dnevnik-unsigned.ipa > ipa-contents.txt
           grep -q 'Payload/Dnevnik.app/Dnevnik' ipa-contents.txt
+          # Live Activity (Dynamic Island) widget extension must be embedded in the app
+          grep -q 'Payload/Dnevnik.app/PlugIns/DnevnikWidget.appex/DnevnikWidget' ipa-contents.txt
           rm -f ipa-contents.txt
           ls -lh Dnevnik-unsigned.ipa
 

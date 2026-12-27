@@ -26,6 +26,9 @@ final class WebViewController: UIViewController {
     private var isLocked = true
     private var isAuthenticating = false
     private var didStartLaunchLock = false
+    /// Нажали на Dynamic Island / Live Activity, пока приложение было за замком:
+    /// откроем главную сразу после разблокировки.
+    private var pendingOpenHome = false
 
     // MARK: Lifecycle
 
@@ -34,6 +37,7 @@ final class WebViewController: UIViewController {
 
         view.backgroundColor = SitePolicy.lightBackground
         configureWebView()
+        configureLiveActivity()
         configureProgressBar()
         configureErrorOverlay()
         configureLockOverlay()
@@ -161,6 +165,74 @@ final class WebViewController: UIViewController {
         ])
     }
 
+    // MARK: Live Activity / Dynamic Island
+
+    /// Расписание на сегодня приходит из веба через JS-мост (`schedule`), а вход в фон
+    /// и возврат в приложение запускают/закрывают Live Activity с текущим уроком.
+    private func configureLiveActivity() {
+        bridge.onSchedule = { payload in
+            if #available(iOS 16.1, *) {
+                LiveActivityController.shared.update(from: payload)
+            }
+        }
+        let center = NotificationCenter.default
+        center.addObserver(
+            self,
+            selector: #selector(appDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        center.addObserver(
+            self,
+            selector: #selector(appWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+    }
+
+    @objc private func appDidEnterBackground() {
+        if #available(iOS 16.1, *) {
+            LiveActivityController.shared.appDidEnterBackground()
+        }
+    }
+
+    @objc private func appWillEnterForeground() {
+        if #available(iOS 16.1, *) {
+            LiveActivityController.shared.appWillEnterForeground()
+        }
+    }
+
+    /// Тап по Dynamic Island / Live Activity (`dnevnik://home`) открывает приложение
+    /// на главной странице SPA — без перезагрузки, если сайт уже открыт.
+    func openHome() {
+        if isLocked {
+            pendingOpenHome = true
+            return
+        }
+        launchPendingHomeIfNeeded()
+    }
+
+    private func launchPendingHomeIfNeeded() {
+        guard pendingOpenHome else { return }
+        pendingOpenHome = false
+        guard let webView = webView else { return }
+        let host = webView.url?.host?.lowercased() ?? ""
+        let onDiary = webView.url != nil && SitePolicy.isInternal(webView.url!) && host == SitePolicy.startURL.host?.lowercased()
+        if onDiary && errorOverlay.isHidden {
+            let js = """
+            (function () {
+              try {
+                if (window.DN && DN.app && typeof DN.app.go === 'function') { DN.app.go('home'); }
+                else if (location.hash && location.hash !== '#home') { location.hash = '#home'; }
+              } catch (err) {}
+            })();
+            """
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        } else {
+            load(SitePolicy.startURL)
+        }
+    }
+
     // MARK: Launch lock (Face ID / Touch ID / код-пароль устройства)
 
     private func configureLockOverlay() {
@@ -273,6 +345,7 @@ final class WebViewController: UIViewController {
         lockOverlay.isHidden = true
         lockOverlay.alpha = 0
         webView.isHidden = false
+        launchPendingHomeIfNeeded()
     }
 
     private func completeUnlock() {
@@ -281,6 +354,7 @@ final class WebViewController: UIViewController {
         webView.isHidden = false
         lockOverlay.hide()
         Haptics.trigger("success")
+        launchPendingHomeIfNeeded()
     }
 
     // MARK: Launch screen & safe area

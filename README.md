@@ -2,9 +2,31 @@
 
 Нативная обёртка над **https://dnevnik.gymcontrol.workers.dev/** на `WKWebView`.
 Внутри — тот же сайт: Liquid Glass, переходы, чаты, итоговые, уведомления.
-Версия 1.6.0 (build 7), iPhone, iOS 16+.
+Версия 1.7.0 (build 8), iPhone, iOS 16+.
 
-**Новое в 1.6.0**
+**Новое в 1.7.0**
+- **Dynamic Island / Live Activity «Текущий урок».** Когда в приложении идёт урок и вы
+  сворачиваете Дневник, расписание плавно «перетекает» в Dynamic Island:
+  - компактный вид — эмодзи + предмет + номер урока в дне (`№3`);
+  - развёрнутый вид (долгое нажатие) — слева эмодзи, посередине название предмета,
+    «Урок №3 из 7», учитель и кабинет, справа средневзвешенный балл по предмету;
+    внизу — учитель, кабинет и обратный отсчёт до конца урока;
+  - на экране блокировки — та же карточка с полосой прогресса урока;
+  - простое нажатие открывает приложение на главной странице (`dnevnik://home`).
+- Кабинеты считаются на сайте (`DN.live` в `public/js/core.js`) по правилам гимназии №2
+  для 10-х классов; для других школ/параллелей и нераспознанных предметов — `555`.
+- В `Info.plist` добавлены `NSSupportsLiveActivities` и схема `dnevnik://`,
+  в проект — расширение `DnevnikWidget` (WidgetKit, iOS 16.1+) и
+  `LiveActivityController` (ActivityKit, `if #available(iOS 16.1, *)`).
+- Ограничение: ActivityKit не умеет запускать и переключать уроки, пока приложение
+  приостановлено системой, без push-уведомлений от сервера. Поэтому активность
+  стартует в момент выхода из приложения во время урока, закрывается в конце урока
+  (пока процесс жив в фоне — точно, иначе помечается устаревшей и снимается при
+  следующем открытии/выходе в фон), а при возврате в приложение закрывается сразу.
+- Сайт 3.4.0 — SPA: все разделы (`home`, `diary`, `stats`, `rating`, `chats`, `profile`)
+  загружаются один раз при запуске, переходы мгновенные и без сети.
+
+**Версия 1.6.0 (build 7)**
 - Блокировка при запуске: приложение открывается только после Face ID / Touch ID
   (при отказе или недоступности биометрии — по коду-паролю устройства,
   `LAContext.evaluatePolicy(.deviceOwnerAuthentication)`). Пока идёт проверка,
@@ -52,9 +74,14 @@ ios/
 │   ├── WebViewController.swift       # WKWebView, прогресс, ошибки сети, темы, попапы, диалоги, блокировка Face ID / код-пароль
 │   ├── PopupViewController.swift     # окно входа VK ID / Mail.ru (window.opener работает)
 │   ├── LaunchAnimation.swift         # анимация запуска (сборка логотипа) и CoreHaptics-отклики
-│   ├── NativeBridge.swift            # JS-мост: уведомления, тема, тактильный отклик, OAuth-токен
-│   ├── Info.plist                    # манифест приложения (сцены, ATS, запуск, ориентация)
+│   ├── NativeBridge.swift            # JS-мост: уведомления, тема, тактильный отклик, OAuth-токен, расписание для Dynamic Island
+│   ├── LessonActivityAttributes.swift # общие атрибуты Live Activity (входит и в виджет)
+│   ├── LiveActivityController.swift  # запуск/обновление/завершение Live Activity «Текущий урок»
+│   ├── Info.plist                    # манифест приложения (сцены, ATS, запуск, ориентация, Live Activities, схема dnevnik://)
 │   └── Assets.xcassets/              # иконка, AccentColor, LaunchBackground (светлая/тёмная)
+├── DnevnikWidget/                    # расширение-виджет: Dynamic Island, экран блокировки, Live Activity
+│   ├── LessonActivityWidget.swift    # ActivityConfiguration: компактный/минимальный/развёрнутый вид и карточка блокировки
+│   └── Info.plist                    # точка расширения com.apple.widgetkit-extension
 ├── AppIcon-1024.png                  # исходник иконки (копия; в сборке используется из каталога)
 └── README.md
 ```
@@ -280,6 +307,7 @@ C:\Users\kiryvoid\tools\git\cmd\git.exe push
 | Домены, открываемые внутри приложения | `Dnevnik/SitePolicy.swift` → `allowedHosts` |
 | Цвета фона / акцента | `Dnevnik/SitePolicy.swift`, `Assets.xcassets` |
 | Bundle ID, версия, номер сборки | `Dnevnik.xcodeproj/project.pbxproj` (`PRODUCT_BUNDLE_IDENTIFIER`, `MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`) |
+| Виджет / Live Activity | `DnevnikWidget/LessonActivityWidget.swift`, `Dnevnik/LiveActivityController.swift`, `Dnevnik/LessonActivityAttributes.swift` |
 | Иконка | `Dnevnik/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` |
 | Разрешения и сцены | `Dnevnik/Info.plist` |
 | Сборка IPA | `.github/workflows/build-ipa.yml` |

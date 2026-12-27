@@ -22,6 +22,11 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// so the native launch animation can gracefully fade away.
     var onReady: (() -> Void)?
 
+    /// Called when the page sends today's timetable (`schedule`): an object with
+    /// `lessons` (emoji, subject, lesson number, teacher, room, weighted average,
+    /// start/end timestamps). Used by the Dynamic Island / Live Activity controller.
+    var onSchedule: ((Any) -> Void)?
+
     /// The web view that hosts the diary itself. Sign-in popups share the same
     /// content controller (and therefore this bridge), but their pages must not
     /// drive the theme of the main screen.
@@ -93,6 +98,15 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             replyHandler(true, nil)
 
+        case "schedule":
+            // Расписание на сегодня для Dynamic Island / Live Activity: принимаем
+            // и готовый объект (`payload`), и JSON-строку.
+            let raw = body["payload"] ?? body["json"] ?? ""
+            DispatchQueue.main.async { [weak self] in
+                self?.onSchedule?(raw)
+            }
+            replyHandler(true, nil)
+
         default:
             replyHandler(nil, "Unknown action: \(action)")
         }
@@ -111,6 +125,8 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     ///    status bar, background and native UI follow the site's light/dark theme.
     /// 5. `window.DnevnikNative.haptic('popup')` plays a subtle native haptic when the
     ///    site opens a popup / mini-window (grade distribution, subject marks, prompts).
+    /// 6. `window.DnevnikNative.setSchedule(json)` sends today's timetable (subject,
+    ///    emoji, lesson number, teacher, room, weighted average) for Dynamic Island.
     ///
     /// Every step is wrapped in try/catch: the page can never break because of the bridge.
     static let documentStartScript = """
@@ -157,6 +173,16 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             },
             ready: function () {
               send({ action: 'ready' });
+            },
+            // Расписание на сегодня для Dynamic Island / Live Activity (см. DN.live в core.js).
+            setSchedule: function (json) {
+              try {
+                var payload = typeof json === 'string' ? JSON.parse(json) : json;
+                if (!payload || typeof payload !== 'object') return Promise.resolve(null);
+                return send({ action: 'schedule', payload: payload });
+              } catch (err) {
+                return Promise.resolve(null);
+              }
             },
             setSafeTop: applySafeTop
           };

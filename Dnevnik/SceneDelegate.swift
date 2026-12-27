@@ -17,5 +17,23 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         Haptics.prepare()
         LaunchAnimationView.present(in: window)
+
+        if let url = connectionOptions.urlContexts.first?.url {
+            handle(url)
+        }
+    }
+
+    /// Открытие приложения по ссылке (например, `dnevnik://home` — тап по Dynamic Island
+    /// или Live Activity «Текущий урок»).
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        guard let url = URLContexts.first?.url else { return }
+        handle(url)
+    }
+
+    /// `dnevnik://home` — показать главную страницу дневника.
+    private func handle(_ url: URL) {
+        guard url.scheme?.lowercased() == "dnevnik" else { return }
+        guard let controller = window?.rootViewController as? WebViewController, controller.isViewLoaded else { return }
+        controller.openHome()
     }
 }

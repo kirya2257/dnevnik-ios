@@ -5,6 +5,48 @@
   };
   objectVersion = 60;
   objects = {
+
+/* Begin PBXBuildFile section */
+    A1000020 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001; };
+    A1000021 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1000003; };
+    A1000022 /* SitePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000004; };
+    A1000023 /* NativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000005; };
+    A1000024 /* WebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000006; };
+    A1000025 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000007; };
+    A1000026 /* PopupViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000008; };
+    A1000027 /* LaunchAnimation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000009; };
+    A1000040 /* LessonActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000031; };
+    A1000041 /* LiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000032; };
+    A1000042 /* DnevnikWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1000033; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+    A1000043 /* LessonActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000034; };
+    A1000044 /* LessonActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000031; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+    A1000050 /* PBXContainerItemProxy */ = {
+      isa = PBXContainerItemProxy;
+      containerPortal = A5000001 /* Project object */;
+      proxyType = 1;
+      remoteGlobalIDString = A4000002;
+      remoteInfo = DnevnikWidget;
+    };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+    A2000013 /* Embed Foundation Extensions */ = {
+      isa = PBXCopyFilesBuildPhase;
+      buildActionMask = 2147483647;
+      dstPath = "";
+      dstSubfolderSpec = 13;
+      files = (
+        A1000042 /* DnevnikWidget.appex in Embed Foundation Extensions */,
+      );
+      name = "Embed Foundation Extensions";
+      runOnlyForDeploymentPostprocessing = 0;
+    };
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
     A1000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
     A1000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
     A1000003 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -15,14 +57,14 @@
     A1000008 /* PopupViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupViewController.swift; sourceTree = "<group>"; };
     A1000009 /* LaunchAnimation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAnimation.swift; sourceTree = "<group>"; };
     A1000010 /* Dnevnik.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Dnevnik.app; sourceTree = BUILT_PRODUCTS_DIR; };
-    A1000020 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000001; };
-    A1000021 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1000003; };
-    A1000022 /* SitePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000004; };
-    A1000023 /* NativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000005; };
-    A1000024 /* WebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000006; };
-    A1000025 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000007; };
-    A1000026 /* PopupViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000008; };
-    A1000027 /* LaunchAnimation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000009; };
+    A1000031 /* LessonActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonActivityAttributes.swift; sourceTree = "<group>"; };
+    A1000032 /* LiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityController.swift; sourceTree = "<group>"; };
+    A1000033 /* DnevnikWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DnevnikWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+    A1000034 /* LessonActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonActivityWidget.swift; sourceTree = "<group>"; };
+    A1000035 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
     A2000001 /* Frameworks */ = {
       isa = PBXFrameworksBuildPhase;
       buildActionMask = 2147483647;
@@ -30,32 +72,21 @@
       );
       runOnlyForDeploymentPostprocessing = 0;
     };
-    A2000002 /* Sources */ = {
-      isa = PBXSourcesBuildPhase;
+    A2000011 /* Frameworks */ = {
+      isa = PBXFrameworksBuildPhase;
       buildActionMask = 2147483647;
       files = (
-        A1000020,
-        A1000022,
-        A1000023,
-        A1000024,
-        A1000025,
-        A1000026,
-        A1000027,
       );
       runOnlyForDeploymentPostprocessing = 0;
     };
-    A2000003 /* Resources */ = {
-      isa = PBXResourcesBuildPhase;
-      buildActionMask = 2147483647;
-      files = (
-        A1000021,
-      );
-      runOnlyForDeploymentPostprocessing = 0;
-    };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
     A3000001 = {
       isa = PBXGroup;
       children = (
         A3000002,
+        A3000005,
         A3000003,
         A3000004,
       );
@@ -71,6 +102,8 @@
         A1000009,
         A1000005,
         A1000004,
+        A1000031,
+        A1000032,
         A1000002,
         A1000003,
       );
@@ -81,6 +114,7 @@
       isa = PBXGroup;
       children = (
         A1000010,
+        A1000033,
       );
       name = Products;
       sourceTree = "<group>";
@@ -92,6 +126,18 @@
       name = Frameworks;
       sourceTree = "<group>";
     };
+    A3000005 /* DnevnikWidget */ = {
+      isa = PBXGroup;
+      children = (
+        A1000034,
+        A1000035,
+      );
+      path = DnevnikWidget;
+      sourceTree = "<group>";
+    };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
     A4000001 /* Dnevnik */ = {
       isa = PBXNativeTarget;
       buildConfigurationList = A6000002;
@@ -99,16 +145,38 @@
         A2000002,
         A2000003,
         A2000001,
+        A2000013,
       );
       buildRules = (
       );
       dependencies = (
+        A1000051 /* PBXTargetDependency */,
       );
       name = Dnevnik;
       productName = Dnevnik;
       productReference = A1000010;
       productType = "com.apple.product-type.application";
     };
+    A4000002 /* DnevnikWidget */ = {
+      isa = PBXNativeTarget;
+      buildConfigurationList = A6000003;
+      buildPhases = (
+        A2000010,
+        A2000011,
+        A2000012,
+      );
+      buildRules = (
+      );
+      dependencies = (
+      );
+      name = DnevnikWidget;
+      productName = DnevnikWidget;
+      productReference = A1000033;
+      productType = "com.apple.product-type.app-extension";
+    };
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
     A5000001 /* Project object */ = {
       isa = PBXProject;
       attributes = {
@@ -117,6 +185,9 @@
         LastUpgradeCheck = 1600;
         TargetAttributes = {
           A4000001 = {
+            CreatedOnToolsVersion = 16.0;
+          };
+          A4000002 = {
             CreatedOnToolsVersion = 16.0;
           };
         };
@@ -135,26 +206,66 @@
       projectRoot = "";
       targets = (
         A4000001,
+        A4000002,
       );
     };
-    A6000001 /* Build configuration list for PBXProject "Dnevnik" */ = {
-      isa = XCConfigurationList;
-      buildConfigurations = (
-        A7000001,
-        A7000002,
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+    A2000003 /* Resources */ = {
+      isa = PBXResourcesBuildPhase;
+      buildActionMask = 2147483647;
+      files = (
+        A1000021,
       );
-      defaultConfigurationIsVisible = 0;
-      defaultConfigurationName = Release;
+      runOnlyForDeploymentPostprocessing = 0;
     };
-    A6000002 /* Build configuration list for PBXNativeTarget "Dnevnik" */ = {
-      isa = XCConfigurationList;
-      buildConfigurations = (
-        A7000003,
-        A7000004,
+    A2000012 /* Resources */ = {
+      isa = PBXResourcesBuildPhase;
+      buildActionMask = 2147483647;
+      files = (
       );
-      defaultConfigurationIsVisible = 0;
-      defaultConfigurationName = Release;
+      runOnlyForDeploymentPostprocessing = 0;
     };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+    A2000002 /* Sources */ = {
+      isa = PBXSourcesBuildPhase;
+      buildActionMask = 2147483647;
+      files = (
+        A1000020,
+        A1000022,
+        A1000023,
+        A1000024,
+        A1000025,
+        A1000026,
+        A1000027,
+        A1000040,
+        A1000041,
+      );
+      runOnlyForDeploymentPostprocessing = 0;
+    };
+    A2000010 /* Sources */ = {
+      isa = PBXSourcesBuildPhase;
+      buildActionMask = 2147483647;
+      files = (
+        A1000043,
+        A1000044,
+      );
+      runOnlyForDeploymentPostprocessing = 0;
+    };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+    A1000051 /* PBXTargetDependency */ = {
+      isa = PBXTargetDependency;
+      target = A4000002 /* DnevnikWidget */;
+      targetProxy = A1000050 /* PBXContainerItemProxy */;
+    };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
     A7000001 /* Debug */ = {
       isa = XCBuildConfiguration;
       buildSettings = {
@@ -195,11 +306,11 @@
         ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
         CODE_SIGN_STYLE = Automatic;
-        CURRENT_PROJECT_VERSION = 7;
+        CURRENT_PROJECT_VERSION = 8;
         GENERATE_INFOPLIST_FILE = NO;
         INFOPLIST_FILE = Dnevnik/Info.plist;
         IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-        MARKETING_VERSION = 1.6.0;
+        MARKETING_VERSION = 1.7.0;
         PRODUCT_BUNDLE_IDENTIFIER = com.dnevnik.gymcontrol;
         PRODUCT_NAME = "$(TARGET_NAME)";
         SWIFT_EMIT_LOC_STRINGS = YES;
@@ -214,11 +325,11 @@
         ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
         CODE_SIGN_STYLE = Automatic;
-        CURRENT_PROJECT_VERSION = 7;
+        CURRENT_PROJECT_VERSION = 8;
         GENERATE_INFOPLIST_FILE = NO;
         INFOPLIST_FILE = Dnevnik/Info.plist;
         IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-        MARKETING_VERSION = 1.6.0;
+        MARKETING_VERSION = 1.7.0;
         PRODUCT_BUNDLE_IDENTIFIER = com.dnevnik.gymcontrol;
         PRODUCT_NAME = "$(TARGET_NAME)";
         SWIFT_EMIT_LOC_STRINGS = YES;
@@ -227,6 +338,76 @@
       };
       name = Release;
     };
+    A7000005 /* Debug */ = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        APPLICATION_EXTENSION_API_ONLY = YES;
+        CODE_SIGN_STYLE = Automatic;
+        CURRENT_PROJECT_VERSION = 8;
+        GENERATE_INFOPLIST_FILE = NO;
+        INFOPLIST_FILE = DnevnikWidget/Info.plist;
+        IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+        MARKETING_VERSION = 1.7.0;
+        PRODUCT_BUNDLE_IDENTIFIER = com.dnevnik.gymcontrol.DnevnikWidget;
+        PRODUCT_NAME = "$(TARGET_NAME)";
+        SKIP_INSTALL = YES;
+        SWIFT_EMIT_LOC_STRINGS = YES;
+        SWIFT_VERSION = 5.0;
+        TARGETED_DEVICE_FAMILY = 1;
+      };
+      name = Debug;
+    };
+    A7000006 /* Release */ = {
+      isa = XCBuildConfiguration;
+      buildSettings = {
+        APPLICATION_EXTENSION_API_ONLY = YES;
+        CODE_SIGN_STYLE = Automatic;
+        CURRENT_PROJECT_VERSION = 8;
+        GENERATE_INFOPLIST_FILE = NO;
+        INFOPLIST_FILE = DnevnikWidget/Info.plist;
+        IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+        MARKETING_VERSION = 1.7.0;
+        PRODUCT_BUNDLE_IDENTIFIER = com.dnevnik.gymcontrol.DnevnikWidget;
+        PRODUCT_NAME = "$(TARGET_NAME)";
+        SKIP_INSTALL = YES;
+        SWIFT_EMIT_LOC_STRINGS = YES;
+        SWIFT_VERSION = 5.0;
+        TARGETED_DEVICE_FAMILY = 1;
+      };
+      name = Release;
+    };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+    A6000001 /* Build configuration list for PBXProject "Dnevnik" */ = {
+      isa = XCConfigurationList;
+      buildConfigurations = (
+        A7000001,
+        A7000002,
+      );
+      defaultConfigurationIsVisible = 0;
+      defaultConfigurationName = Release;
+    };
+    A6000002 /* Build configuration list for PBXNativeTarget "Dnevnik" */ = {
+      isa = XCConfigurationList;
+      buildConfigurations = (
+        A7000003,
+        A7000004,
+      );
+      defaultConfigurationIsVisible = 0;
+      defaultConfigurationName = Release;
+    };
+    A6000003 /* Build configuration list for PBXNativeTarget "DnevnikWidget" */ = {
+      isa = XCConfigurationList;
+      buildConfigurations = (
+        A7000005,
+        A7000006,
+      );
+      defaultConfigurationIsVisible = 0;
+      defaultConfigurationName = Release;
+    };
+/* End XCConfigurationList section */
   };
   rootObject = A5000001;
 }
+
