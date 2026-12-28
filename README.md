@@ -1,8 +1,15 @@
 # Дневник — iOS (IPA)
 
 Нативная обёртка над **https://dnevnik.gymcontrol.workers.dev/** на `WKWebView`.
+Короткий адрес сайта — **https://dnevnic.pages.dev** (открывается и внутри приложения).
 Внутри — тот же сайт: Liquid Glass, переходы, чаты, итоговые, уведомления.
-Версия 1.7.0 (build 8), iPhone, iOS 16+.
+Версия 1.7.1 (build 9), iPhone, iOS 16+.
+
+**Новое в 1.7.1**
+- **Короткий адрес `dnevnic.pages.dev`** добавлен в `SitePolicy.allowedHosts`: ссылки на
+  него открываются внутри приложения, а не в Safari. Стартовый адрес прежний
+  (`dnevnik.gymcontrol.workers.dev`), поэтому вход и настройки у существующих
+  пользователей сохраняются.
 
 **Новое в 1.7.0**
 - **Dynamic Island / Live Activity «Текущий урок».** Когда в приложении идёт урок и вы

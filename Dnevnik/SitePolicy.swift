@@ -8,6 +8,7 @@ enum SitePolicy {
     /// Everything else (homework links, Telegram `t.me` links) opens outside.
     static let allowedHosts: [String] = [
         "dnevnik.gymcontrol.workers.dev",
+        "dnevnic.pages.dev", // короткий адрес-алиас (Cloudflare Pages → Worker)
         "dnevnik.ru",       // login.dnevnik.ru, api.dnevnik.ru, ESIA redirect
         "vk.com",           // VK ID / Mail.ru sign-in popup
         "vk.ru",
