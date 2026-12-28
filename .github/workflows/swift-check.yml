@@ -40,6 +40,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/foundation-check
-          sed '/^import UIKit/d' Dnevnik/OverrideStore.swift > /tmp/foundation-check/OverrideStore.swift
+          sed 's/^import UIKit/import Foundation/' Dnevnik/OverrideStore.swift > /tmp/foundation-check/OverrideStore.swift
           swiftc -typecheck /tmp/foundation-check/OverrideStore.swift
           echo "OverrideStore typecheck OK"
