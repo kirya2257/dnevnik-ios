@@ -45,7 +45,7 @@ jobs:
             echo "Build already running; skipping"
             exit 0
           fi
-          if [ "$queued" -ge 2 ]; then
+          if [ "$queued" -ge 3 ]; then
             echo "Already $queued queued builds; skipping"
             exit 0
           fi
