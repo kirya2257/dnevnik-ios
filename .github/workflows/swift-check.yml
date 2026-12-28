@@ -1,0 +1,43 @@
+name: Swift syntax check
+
+# Fast Linux check that catches syntax errors in the Swift sources without
+# waiting for a scarce macOS runner. Full compile still happens in Build iOS IPA.
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Swift version
+        run: swiftc --version || true
+
+      - name: Parse all Swift sources
+        run: |
+          set -euo pipefail
+          fail=0
+          while IFS= read -r -d '' f; do
+            if swiftc -parse "$f" >/tmp/parse.log 2>&1; then
+              echo "PARSE OK  $f"
+            else
+              echo "PARSE ERR $f"
+              cat /tmp/parse.log
+              fail=1
+            fi
+          done < <(find Dnevnik DnevnikWidget -name '*.swift' -print0)
+          exit $fail
+
+      - name: Typecheck Foundation-only sources
+        run: |
+          set -euo pipefail
+          swiftc -typecheck Dnevnik/OverrideStore.swift
+          echo "OverrideStore typecheck OK"
