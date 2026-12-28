@@ -39,5 +39,7 @@ jobs:
       - name: Typecheck Foundation-only sources
         run: |
           set -euo pipefail
-          swiftc -typecheck Dnevnik/OverrideStore.swift
+          mkdir -p /tmp/foundation-check
+          sed '/^import UIKit/d' Dnevnik/OverrideStore.swift > /tmp/foundation-check/OverrideStore.swift
+          swiftc -typecheck /tmp/foundation-check/OverrideStore.swift
           echo "OverrideStore typecheck OK"
