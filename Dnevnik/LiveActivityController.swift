@@ -2,26 +2,37 @@ import ActivityKit
 import Foundation
 import UIKit
 
-/// Управляет Live Activity «Текущий урок» для Dynamic Island.
+/// Управляет Live Activity «Текущий урок / Перемена» для Dynamic Island.
 ///
 /// Веб-страница присылает расписание на сегодня через JS-мост
 /// (`DnevnikNative.setSchedule(json)`), контроллер сохраняет его в `UserDefaults`
-/// и, когда приложение уходит в фон во время урока, запускает Live Activity с этим
-/// уроком (в Dynamic Island и на экране блокировки). Когда урок заканчивается,
-/// активность закрывается; при возврате в приложение она тоже закрывается, чтобы
-/// не дублировать экран.
+/// и синхронизирует активность:
+/// * в учебный день (пн–пт) с 08:00 до 14:00 по Иркутску;
+/// * идёт урок → показываем предмет, учителя, кабинет, балл и обратный отсчёт;
+/// * перемена (или время до первого урока) → яркая плашка «Перемена», колокольчик,
+///   конфетти, следующий урок и отсчёт до звонка;
+/// * в 14:00 по Иркутску активность закрывается.
 ///
-/// Важно: ActivityKit не умеет запускать и переключать уроки, пока приложение
-/// приостановлено системой, без push-уведомлений от сервера. Поэтому активность
-/// стартует в момент выхода из приложения (или при следующем выходе в фон, если
-/// урок уже идёт), а после окончания урока закрывается сама.
+/// ActivityKit не умеет менять состояние, пока приложение приостановлено системой,
+/// без push-уведомлений, поэтому границы (звонок, 14:00) планируются задачами,
+/// пока приложение живо, а при возврате в приложение расписание синхронизируется
+/// заново. Активность остаётся в Dynamic Island и когда приложение открыто —
+/// как у Яндекс Go: островок всегда показывает текущий урок или перемену.
 @available(iOS 16.1, *)
 final class LiveActivityController {
     static let shared = LiveActivityController()
 
     private let defaultsKey = "dn.live.schedule"
+    private let enabledKey = "dn.live.enabled"
+
     private var schedule: Schedule?
-    private var endTask: Task<Void, Never>?
+    private var boundaryTask: Task<Void, Never>?
+    private var openTask: Task<Void, Never>?
+    private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
+    private var lastPushedKey = ""
+    private var lastPushedState: LessonActivityAttributes.ContentState?
+
+    static let irkutsk: TimeZone = TimeZone(identifier: "Asia/Irkutsk") ?? TimeZone(secondsFromGMT: 8 * 3600) ?? .current
 
     /// Расписание на сегодня в том виде, в каком его собирает `DN.live` на сайте.
     struct Lesson: Codable {
@@ -44,6 +55,12 @@ final class LiveActivityController {
         let lessons: [Lesson]
     }
 
+    private struct Display {
+        let schedule: Schedule
+        let state: LessonActivityAttributes.ContentState
+        let key: String
+    }
+
     private init() {
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
            let saved = try? JSONDecoder().decode(Schedule.self, from: data) {
@@ -51,7 +68,23 @@ final class LiveActivityController {
         }
     }
 
-    // MARK: - Расписание из веба
+    // MARK: - Настройка из онбординга / веба
+
+    /// Включено ли слежение за уроками (онбординг может выключить).
+    var isEnabled: Bool {
+        if UserDefaults.standard.object(forKey: enabledKey) == nil { return true }
+        return UserDefaults.standard.bool(forKey: enabledKey)
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: enabledKey)
+        if enabled {
+            sync()
+        } else {
+            stopTimers()
+            endAll()
+        }
+    }
 
     /// Принимает JSON-строку расписания от JS-моста.
     func update(fromJSON json: String) {
@@ -73,38 +106,73 @@ final class LiveActivityController {
         guard let parsed = try? JSONDecoder().decode(Schedule.self, from: data) else { return }
         schedule = parsed
         UserDefaults.standard.set(data, forKey: defaultsKey)
-        // Если приложение уже в фоне (например, пришло обновление с сайта) — сразу синхронизируем.
-        if UIApplication.shared.applicationState == .background {
-            sync()
+        DispatchQueue.main.async { [weak self] in
+            self?.sync()
         }
     }
 
     // MARK: - События жизненного цикла
 
-    /// Приложение уходит в фон: если прямо сейчас идёт урок — показываем его в Dynamic Island.
+    /// Приложение уходит в фон: синхронизируем активность и берём немного фонового
+    /// времени, чтобы успеть переключить состояние на ближайшем звонке.
     func appDidEnterBackground() {
+        beginBackgroundGrace()
         sync()
     }
 
-    /// Приложение снова на экране: активность закрываем, экран и так перед пользователем.
+    /// Приложение снова на экране: островок не закрываем — он продолжает показывать
+    /// текущий урок или перемену (как в Яндекс Go), просто обновляем состояние.
     func appWillEnterForeground() {
-        endTask?.cancel()
-        endTask = nil
-        endAll()
+        endBackgroundGrace()
+        sync()
     }
 
-    // MARK: - Текущий урок
-
-    /// Урок, который идёт прямо сейчас (по локальным часам устройства).
-    func currentLesson(at now: Date = Date()) -> (Schedule, Lesson)? {
-        guard let schedule = schedule else { return nil }
-        let t = now.timeIntervalSince1970 * 1000
-        guard let lesson = schedule.lessons.first(where: { t >= $0.start && t < $0.end }) else { return nil }
-        return (schedule, lesson)
+    private func beginBackgroundGrace() {
+        endBackgroundGrace()
+        let app = UIApplication.shared
+        backgroundTaskId = app.beginBackgroundTask(withName: "dn.live.boundary") { [weak self] in
+            self?.endBackgroundGrace()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+            self?.endBackgroundGrace()
+        }
     }
 
-    private func contentState(for lesson: Lesson) -> LessonActivityAttributes.ContentState {
+    private func endBackgroundGrace() {
+        guard backgroundTaskId != .invalid else { return }
+        let id = backgroundTaskId
+        backgroundTaskId = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    // MARK: - Окно 08:00–14:00 по Иркутску
+
+    private static var irkutskCalendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = irkutsk
+        return cal
+    }
+
+    private static func dateKey(_ date: Date) -> String {
+        let c = irkutskCalendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// Границы учебного окна на дату `now`: 08:00 и 14:00 по Иркутску.
+    private func window(for now: Date) -> (start: Date, end: Date, weekday: Int, key: String) {
+        let cal = Self.irkutskCalendar
+        let startOfDay = cal.startOfDay(for: now)
+        let weekday = cal.component(.weekday, from: now) // 1 = вс, 7 = сб
+        let start = cal.date(byAdding: .hour, value: 8, to: startOfDay) ?? startOfDay
+        let end = cal.date(byAdding: .hour, value: 14, to: startOfDay) ?? startOfDay.addingTimeInterval(6 * 3600)
+        return (start, end, weekday, Self.dateKey(now))
+    }
+
+    // MARK: - Состояние для Dynamic Island
+
+    private func state(for lesson: Lesson, phase: LessonActivityAttributes.Phase, next: Lesson?, bellAt: Date, windowEnd: Date) -> LessonActivityAttributes.ContentState {
         LessonActivityAttributes.ContentState(
+            phase: phase,
             lessonNumber: lesson.n,
             slot: lesson.slot,
             subject: lesson.subject,
@@ -112,53 +180,173 @@ final class LiveActivityController {
             teacher: lesson.teacher,
             room: lesson.room,
             avg: lesson.avg,
-            lessonEnd: Date(timeIntervalSince1970: lesson.end / 1000)
+            lessonStart: Date(timeIntervalSince1970: lesson.start / 1000),
+            lessonEnd: Date(timeIntervalSince1970: lesson.end / 1000),
+            nextNumber: next?.n,
+            nextSubject: next?.subject,
+            nextEmoji: next?.emoji,
+            nextTeacher: next?.teacher,
+            nextRoom: next?.room,
+            nextStart: next.map { Date(timeIntervalSince1970: $0.start / 1000) },
+            nextEnd: next.map { Date(timeIntervalSince1970: $0.end / 1000) },
+            nextAvg: next?.avg,
+            bellAt: bellAt,
+            windowEnd: windowEnd
         )
     }
 
-    private func attributes(for schedule: Schedule, lesson: Lesson) -> LessonActivityAttributes {
-        LessonActivityAttributes(
-            totalLessons: schedule.lessons.count,
-            className: schedule.cls ?? "",
-            date: schedule.date,
-            lessonKey: "\(schedule.date)|\(lesson.n)|\(lesson.subject)|\(Int(lesson.end))"
-        )
+    /// Что показывать прямо сейчас, либо nil — если активность должна быть закрыта.
+    private func display(at now: Date) -> Display? {
+        guard isEnabled else { return nil }
+        guard let schedule = schedule, !schedule.lessons.isEmpty else { return nil }
+        let w = window(for: now)
+        // Учебные дни — понедельник–пятница; выходные островок не открываем.
+        guard w.weekday >= 2, w.weekday <= 6 else { return nil }
+        guard now >= w.start, now < w.end else { return nil }
+        // Расписание должно быть на сегодняшний день по Иркутску.
+        guard schedule.date == w.key else { return nil }
+
+        let lessons = schedule.lessons.sorted { $0.start < $1.start }
+        let t = now.timeIntervalSince1970 * 1000
+
+        // 1. Идёт урок.
+        if let current = lessons.first(where: { t >= $0.start && t < $0.end }) {
+            let next = lessons.first(where: { $0.start >= current.end })
+            let end = Date(timeIntervalSince1970: current.end / 1000)
+            let st = state(for: current, phase: .lesson, next: next, bellAt: end, windowEnd: w.end)
+            let key = "\(schedule.date)|lesson|\(current.n)|\(Int(current.start))|\(Int(current.end))"
+            return Display(schedule: schedule, state: st, key: key)
+        }
+
+        // 2. Уроки ещё впереди: до первого урока или перемена.
+        if let upcoming = lessons.first(where: { $0.start > t }) {
+            let hadLesson = lessons.contains(where: { $0.end <= t })
+            let phase: LessonActivityAttributes.Phase = hadLesson ? .breakTime : .before
+            let bell = Date(timeIntervalSince1970: upcoming.start / 1000)
+            let st = state(for: upcoming, phase: phase, next: nil, bellAt: bell, windowEnd: w.end)
+            let key = "\(schedule.date)|\(phase.rawValue)|\(upcoming.n)|\(Int(upcoming.start))|\(Int(upcoming.end))"
+            return Display(schedule: schedule, state: st, key: key)
+        }
+
+        // 3. Все уроки закончились, но окно до 14:00 ещё открыто — яркая плашка
+        //    «Уроки закончились» с конфетти, закрывается ровно в 14:00.
+        if let last = lessons.last {
+            let doneState = LessonActivityAttributes.ContentState(
+                phase: .breakTime,
+                lessonNumber: last.n,
+                slot: last.slot,
+                subject: "Уроки закончились",
+                emoji: "🎉",
+                teacher: "",
+                room: "",
+                avg: nil,
+                lessonStart: Date(timeIntervalSince1970: last.end / 1000),
+                lessonEnd: w.end,
+                nextNumber: nil,
+                nextSubject: nil,
+                nextEmoji: nil,
+                nextTeacher: nil,
+                nextRoom: nil,
+                nextStart: nil,
+                nextEnd: nil,
+                nextAvg: nil,
+                bellAt: w.end,
+                windowEnd: w.end
+            )
+            let key = "\(schedule.date)|done|\(Int(w.end.timeIntervalSince1970 * 1000))"
+            return Display(schedule: schedule, state: doneState, key: key)
+        }
+        return nil
     }
 
-    private func sync() {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        guard let (schedule, lesson) = currentLesson() else {
-            endAll()
-            return
-        }
-        let end = Date(timeIntervalSince1970: lesson.end / 1000)
-        guard end > Date() else {
-            endAll()
-            return
-        }
-        let attrs = attributes(for: schedule, lesson: lesson)
-        let state = contentState(for: lesson)
+    // MARK: - Синхронизация
 
+    func sync() {
+        let now = Date()
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            endAll()
+            return
+        }
+        let w = window(for: now)
+        guard let item = display(at: now) else {
+            // До 08:00 в учебный день — планируем включение ровно в 08:00,
+            // если приложение в этот момент ещё живо.
+            endAll()
+            scheduleOpenIfNeeded(now: now, w: w)
+            return
+        }
+        openTask?.cancel()
+        openTask = nil
+
+        let state = item.state
+        let boundary = state.bellAt
+        scheduleBoundary(boundary)
+
+        if lastPushedKey == item.key, lastPushedState == state,
+           !Activity<LessonActivityAttributes>.activities.isEmpty {
+            return
+        }
+
+        let attrs = LessonActivityAttributes(
+            totalLessons: item.schedule.lessons.count,
+            className: item.schedule.cls ?? "",
+            date: item.schedule.date,
+            lessonKey: item.key
+        )
+        let key = item.key
         Task { [weak self] in
             guard let self = self else { return }
-            // Активности этого же урока (с теми же атрибутами) — обновляем; все остальные
-            // (другие уроки, вчерашние) закрываем: в Dynamic Island только текущий урок.
             let same = Activity<LessonActivityAttributes>.activities.filter {
                 $0.attributes.lessonKey == attrs.lessonKey
-                    && $0.attributes.totalLessons == attrs.totalLessons
-                    && $0.attributes.className == attrs.className
             }
             for other in Activity<LessonActivityAttributes>.activities where !same.contains(where: { $0.id == other.id }) {
-                await self.end(other, state: nil)
+                await self.end(other)
             }
             if let existing = same.first {
-                // Этот же урок уже показан — обновляем данные (кабинет, балл, учитель).
-                await self.update(existing, state: state, end: end)
+                await self.update(existing, state: state, boundary: boundary)
             } else {
-                await self.request(attrs: attrs, state: state, end: end)
+                await self.request(attrs: attrs, state: state, boundary: boundary)
             }
-            self.scheduleAutoEnd(for: lesson)
+            self.lastPushedKey = key
+            self.lastPushedState = state
         }
+    }
+
+    /// Планирует пересинхронизацию на ближайший звонок (конец урока / начало
+    /// следующего / 14:00), пока приложение не приостановлено системой.
+    private func scheduleBoundary(_ date: Date) {
+        boundaryTask?.cancel()
+        let remaining = date.timeIntervalSinceNow
+        guard remaining > -1 else { return }
+        boundaryTask = Task { [weak self] in
+            let ns = UInt64(min(max(remaining, 0) + 0.35, 8 * 3600) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled else { return }
+            DispatchQueue.main.async { self?.sync() }
+        }
+    }
+
+    /// До 08:00 в учебный день: просыпаемся в 08:00 и, если расписание уже на
+    /// сегодня и приложение живо, открываем островок.
+    private func scheduleOpenIfNeeded(now: Date, w: (start: Date, end: Date, weekday: Int, key: String)) {
+        guard isEnabled, let schedule = schedule, schedule.date == w.key, !schedule.lessons.isEmpty else { return }
+        guard w.weekday >= 2, w.weekday <= 6 else { return }
+        let delta = w.start.timeIntervalSince(now)
+        guard delta > 0, delta < 10 * 3600 else { return }
+        openTask?.cancel()
+        openTask = Task { [weak self] in
+            let ns = UInt64((delta + 0.5) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled else { return }
+            DispatchQueue.main.async { self?.sync() }
+        }
+    }
+
+    private func stopTimers() {
+        boundaryTask?.cancel()
+        boundaryTask = nil
+        openTask?.cancel()
+        openTask = nil
     }
 
     // MARK: - ActivityKit (iOS 16.1 и 16.2+)
@@ -166,13 +354,13 @@ final class LiveActivityController {
     private func request(
         attrs: LessonActivityAttributes,
         state: LessonActivityAttributes.ContentState,
-        end: Date
+        boundary: Date
     ) async {
         do {
             if #available(iOS 16.2, *) {
                 _ = try Activity.request(
                     attributes: attrs,
-                    content: ActivityContent(state: state, staleDate: end),
+                    content: ActivityContent(state: state, staleDate: boundary),
                     pushType: nil
                 )
             } else {
@@ -186,59 +374,33 @@ final class LiveActivityController {
     private func update(
         _ activity: Activity<LessonActivityAttributes>,
         state: LessonActivityAttributes.ContentState,
-        end: Date
+        boundary: Date
     ) async {
         if #available(iOS 16.2, *) {
-            await activity.update(ActivityContent(state: state, staleDate: end))
+            await activity.update(ActivityContent(state: state, staleDate: boundary))
         } else {
-            // iOS 16.1: обновление без ActivityContent.
             await activity.update(using: state)
         }
     }
 
-    private func end(
-        _ activity: Activity<LessonActivityAttributes>,
-        state: LessonActivityAttributes.ContentState?
-    ) async {
+    private func end(_ activity: Activity<LessonActivityAttributes>) async {
         if #available(iOS 16.2, *) {
             await activity.end(nil, dismissalPolicy: .immediate)
         } else {
-            // iOS 16.1: завершение без ActivityContent (contentState необязателен).
-            await activity.end(using: state, dismissalPolicy: .immediate)
+            let finalState: LessonActivityAttributes.ContentState? = nil
+            await activity.end(using: finalState, dismissalPolicy: .immediate)
         }
     }
 
     private func endAll() {
+        if lastPushedKey.isEmpty, lastPushedState == nil, Activity<LessonActivityAttributes>.activities.isEmpty { return }
+        lastPushedKey = ""
+        lastPushedState = nil
         Task { [weak self] in
             guard let self = self else { return }
             for activity in Activity<LessonActivityAttributes>.activities {
-                await self.end(activity, state: nil)
+                await self.end(activity)
             }
-        }
-    }
-
-    /// Закрывает активность в момент окончания урока. Пока приложение живо в фоне,
-    /// задача срабатывает точно; если iOS его приостановила — активность всё равно
-    /// помечена устаревшей (`staleDate`) в конце урока, а при возврате в приложение
-    /// закрывается сразу же.
-    private func scheduleAutoEnd(for lesson: Lesson) {
-        endTask?.cancel()
-        let end = Date(timeIntervalSince1970: lesson.end / 1000)
-        let remaining = end.timeIntervalSinceNow
-        guard remaining > 0 else { return }
-        endTask = Task { [weak self] in
-            let ns = UInt64(min(remaining, 8 * 3600) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: ns)
-            guard !Task.isCancelled, let self = self else { return }
-            let now = Date()
-            // Часы могли чуть отставать — если урок всё ещё идёт, ждём его настоящего конца.
-            if let (_, current) = self.currentLesson(at: now),
-               current.n == lesson.n, current.end == lesson.end, end > now {
-                self.scheduleAutoEnd(for: current)
-                return
-            }
-            // Урок закончился — убираем активность из Dynamic Island.
-            self.endAll()
         }
     }
 }

@@ -22,6 +22,12 @@ final class WebViewController: UIViewController {
     private var launchCompleted = false
     private var launchFallback: DispatchWorkItem?
 
+    // Нативный онбординг при первом запуске (только IPA): показывается поверх уже
+    // загружающегося сайта; замок и панель правок ждут его завершения.
+    private var didScheduleOnboarding = false
+    private var didPresentOnboarding = false
+    private var isOnboardingVisible = false
+
     // Блокировка при запуске: Face ID / Touch ID с откатом на код-пароль устройства
     private var isLocked = true
     private var isAuthenticating = false
@@ -53,7 +59,12 @@ final class WebViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         consumePendingNotificationIfNeeded()
-        startLaunchLockIfNeeded()
+        configureExitAnimator()
+        if OnboardingStore.isDone {
+            startLaunchLockIfNeeded()
+        } else {
+            scheduleOnboardingIfNeeded()
+        }
     }
 
     override func didReceiveMemoryWarning() {
@@ -71,13 +82,7 @@ final class WebViewController: UIViewController {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
 
         let contentController = WKUserContentController()
-        contentController.addUserScript(
-            WKUserScript(
-                source: NativeBridge.documentStartScript,
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true
-            )
-        )
+        installUserScripts(on: contentController)
         contentController.addScriptMessageHandler(
             bridge,
             contentWorld: .page,
@@ -123,6 +128,9 @@ final class WebViewController: UIViewController {
         bridge.onReady = { [weak self] in
             self?.completeLaunch()
         }
+        bridge.onAdminTap = { [weak self] in
+            self?.presentAdminPanel()
+        }
 
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
             let value = Float(webView.estimatedProgress)
@@ -130,6 +138,153 @@ final class WebViewController: UIViewController {
                 self?.progressBar.setProgress(value, animated: true)
             }
         }
+    }
+
+    // MARK: User scripts / IPA-правки оценок
+
+    /// Переустанавливает пользовательские скрипты: базовый мост и локальные правки
+    /// оценок (только IPA, хранятся в UserDefaults). Вызывается при старте и после
+    /// каждого изменения правок, чтобы новая навигация сразу получила актуальный
+    /// `window.__dnOverrides` ещё до выполнения скриптов сайта.
+    private func installUserScripts(on controller: WKUserContentController) {
+        controller.removeAllUserScripts()
+        let overrides = OverrideStore.shared.overridesJSON()
+        let overridesScript = """
+        (function () {
+          try {
+            var ov = \(overrides);
+            if (ov && typeof ov === 'object') window.__dnOverrides = ov;
+          } catch (err) {}
+        })();
+        """
+        controller.addUserScript(
+            WKUserScript(
+                source: overridesScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+        )
+        controller.addUserScript(
+            WKUserScript(
+                source: NativeBridge.documentStartScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+        )
+    }
+
+    /// Пушит актуальные правки в уже открытую страницу и уведомляет разделы сайта
+    /// (`dn:overrides`), чтобы дневник, рейтинг, статистика и профиль пересчитались.
+    func pushOverrides() {
+        if let controller = webView?.configuration.userContentController {
+            installUserScripts(on: controller)
+        }
+        let overrides = OverrideStore.shared.overridesJSON()
+        let js = """
+        (function () {
+          try {
+            window.__dnOverrides = \(overrides);
+            document.dispatchEvent(new CustomEvent('dn:overrides'));
+          } catch (err) {}
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// Выполняет JS и возвращает результат как есть (используется нативной админкой).
+    func evaluateJSON(_ js: String, completion: @escaping (Any?) -> Void) {
+        guard let webView = webView else {
+            completion(nil)
+            return
+        }
+        webView.evaluateJavaScript(js) { value, _ in
+            DispatchQueue.main.async { completion(value) }
+        }
+    }
+
+    /// Скрытая IPA-панель «правок оценок»: открывается только 15 тапами по имени
+    /// в приветствии на главной. На сайте её нет.
+    private func presentAdminPanel() {
+        guard OnboardingStore.isDone, !isOnboardingVisible else { return }
+        guard presentedViewController == nil, errorOverlay.isHidden else { return }
+        Haptics.trigger("success")
+        let admin = AdminOverridesViewController()
+        let navigation = UINavigationController(rootViewController: admin)
+        navigation.modalPresentationStyle = .pageSheet
+        navigation.overrideUserInterfaceStyle = isDarkTheme ? .dark : .light
+        present(navigation, animated: true)
+    }
+
+    // MARK: Нативный онбординг (первый запуск)
+
+    private func scheduleOnboardingIfNeeded() {
+        guard !didScheduleOnboarding, !OnboardingStore.isDone else { return }
+        didScheduleOnboarding = true
+        waitForLaunchThenOnboard(attempt: 0)
+    }
+
+    /// Ждём, пока экран запуска начнёт расходиться, и показываем онбординг поверх
+    /// уже загружающейся главной — после финала шторка улетает вверх прямо в неё.
+    private func waitForLaunchThenOnboard(attempt: Int) {
+        guard !OnboardingStore.isDone, !didPresentOnboarding, !isOnboardingVisible else { return }
+        if launchCompleted || attempt > 45 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) { [weak self] in
+                self?.presentOnboardingIfNeeded()
+            }
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.waitForLaunchThenOnboard(attempt: attempt + 1)
+        }
+    }
+
+    private func presentOnboardingIfNeeded() {
+        guard !didPresentOnboarding, !OnboardingStore.isDone, !isOnboardingVisible else { return }
+        guard presentedViewController == nil else {
+            // Что-то уже показано (например, системный алерт) — попробуем чуть позже.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.presentOnboardingIfNeeded()
+            }
+            return
+        }
+        didPresentOnboarding = true
+        isOnboardingVisible = true
+        let onboarding = OnboardingViewController()
+        onboarding.modalPresentationStyle = .fullScreen
+        onboarding.modalTransitionStyle = .crossDissolve
+        onboarding.onFinish = { [weak self] in
+            self?.onboardingFinished()
+        }
+        present(onboarding, animated: false) { [weak self] in
+            Haptics.trigger("popup")
+            _ = self
+        }
+    }
+
+    private func onboardingFinished() {
+        isOnboardingVisible = false
+        didPresentOnboarding = true
+        didScheduleOnboarding = false
+        completeLaunch()
+        if OnboardingStore.lockEnabled {
+            startLaunchLockIfNeeded()
+        } else {
+            unlockImmediately()
+        }
+    }
+
+    // MARK: Анимация выхода «в Dynamic Island»
+
+    private func configureExitAnimator() {
+        let animator = IslandExitAnimator.shared
+        animator.canAnimate = { [weak self] in
+            guard let self = self else { return false }
+            return !self.isOnboardingVisible
+                && self.presentedViewController == nil
+                && !self.isAuthenticating
+                && self.errorOverlay.isHidden
+        }
+        animator.start()
     }
 
     private func configureProgressBar() {
@@ -257,7 +412,14 @@ final class WebViewController: UIViewController {
     /// и биометрия недоступна, не запираем приложение навсегда — открываем сразу.
     private func startLaunchLockIfNeeded() {
         guard !didStartLaunchLock else { return }
+        guard OnboardingStore.isDone else { return }
         didStartLaunchLock = true
+
+        // Онбординг мог выключить защиту («Нет, без защиты») — тогда сразу внутрь.
+        guard OnboardingStore.lockEnabled else {
+            unlockImmediately()
+            return
+        }
 
         let context = LAContext()
         var authError: NSError?
@@ -341,6 +503,7 @@ final class WebViewController: UIViewController {
     }
 
     private func unlockImmediately() {
+        didStartLaunchLock = true
         isLocked = false
         lockOverlay.isHidden = true
         lockOverlay.alpha = 0
@@ -350,6 +513,7 @@ final class WebViewController: UIViewController {
 
     private func completeUnlock() {
         guard isLocked else { return }
+        didStartLaunchLock = true
         isLocked = false
         webView.isHidden = false
         lockOverlay.hide()
@@ -721,6 +885,22 @@ extension WebViewController: WKUIDelegate {
         presentJavaScriptDialog(alert, fallback: { completionHandler(nil) })
     }
 
+    /// Разрешение камеры/микрофона для страниц самого дневника (съёмка фото и
+    /// запись видео/голосовых в чате); чужим origin — отказ.
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        if let url = URL(string: "\(origin.protocol)://\(origin.host)"), SitePolicy.isInternal(url) {
+            decisionHandler(.grant)
+        } else {
+            decisionHandler(.deny)
+        }
+    }
+
     private func presentJavaScriptDialog(_ alert: UIAlertController, fallback: @escaping () -> Void) {
         guard presentedViewController == nil else {
             fallback()
@@ -984,12 +1164,8 @@ private final class LockOverlayView: UIView {
     }
 }
 
-/// Градиентная плашка с иконкой замка / Face ID.
+/// Плашка с иконкой замка / Face ID: спокойная заливка акцентом без градиента.
 private final class LockIconHost: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-
-    private var gradientLayer: CAGradientLayer { layer as! CAGradientLayer }
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         configure()
@@ -1001,11 +1177,8 @@ private final class LockIconHost: UIView {
     }
 
     private func configure() {
-        gradientLayer.colors = [
-            UIColor(red: 63.0 / 255.0, green: 109.0 / 255.0, blue: 246.0 / 255.0, alpha: 1).cgColor,
-            UIColor(red: 122.0 / 255.0, green: 92.0 / 255.0, blue: 255.0 / 255.0, alpha: 1).cgColor,
-        ]
-        gradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        gradientLayer.endPoint = CGPoint(x: 1, y: 1)
+        backgroundColor = SitePolicy.accentColor
+        layer.cornerRadius = 28
+        layer.cornerCurve = .continuous
     }
 }

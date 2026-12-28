@@ -27,6 +27,10 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// start/end timestamps). Used by the Dynamic Island / Live Activity controller.
     var onSchedule: ((Any) -> Void)?
 
+    /// Скрытый жест админки (только IPA): ровно 15 тапов по имени в приветствии
+    /// на главной. Сайт сам панель не показывает и о ней не знает.
+    var onAdminTap: (() -> Void)?
+
     /// The web view that hosts the diary itself. Sign-in popups share the same
     /// content controller (and therefore this bridge), but their pages must not
     /// drive the theme of the main screen.
@@ -104,6 +108,12 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             let raw = body["payload"] ?? body["json"] ?? ""
             DispatchQueue.main.async { [weak self] in
                 self?.onSchedule?(raw)
+            }
+            replyHandler(true, nil)
+
+        case "adminTap":
+            DispatchQueue.main.async { [weak self] in
+                self?.onAdminTap?()
             }
             replyHandler(true, nil)
 
@@ -370,6 +380,35 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
         } else {
           watchTheme();
         }
+
+        // 5. Скрытая IPA-админка: ровно 15 быстрых тапов по фамилии в приветствии
+        //    на главной («Добрый день, Кирилл О»). Считаем только тапы по
+        //    `.hero__name`; пауза дольше 1.4 с сбрасывает счётчик.
+        (function () {
+          try {
+            var taps = 0;
+            var timer = 0;
+            function heroName(event) {
+              var el = event && event.target;
+              if (el && el.nodeType === 3) el = el.parentElement;
+              if (!el || typeof el.closest !== 'function') return null;
+              return el.closest('.hero__name');
+            }
+            document.addEventListener('click', function (event) {
+              try {
+                if (!heroName(event)) return;
+                taps += 1;
+                if (timer) clearTimeout(timer);
+                timer = setTimeout(function () { taps = 0; timer = 0; }, 1400);
+                if (taps >= 15) {
+                  taps = 0;
+                  if (timer) { clearTimeout(timer); timer = 0; }
+                  send({ action: 'adminTap' });
+                }
+              } catch (err) {}
+            }, true);
+          } catch (err) {}
+        })();
       } catch (err) { /* never break the page */ }
     })();
     """

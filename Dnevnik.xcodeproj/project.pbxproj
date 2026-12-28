@@ -20,6 +20,10 @@
     A1000042 /* DnevnikWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1000033; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
     A1000043 /* LessonActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000034; };
     A1000044 /* LessonActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000031; };
+    A1000070 /* OnboardingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000060; };
+    A1000071 /* AdminOverridesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000061; };
+    A1000072 /* OverrideStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000062; };
+    A1000073 /* IslandExitAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000063; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -62,6 +66,10 @@
     A1000033 /* DnevnikWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DnevnikWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
     A1000034 /* LessonActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LessonActivityWidget.swift; sourceTree = "<group>"; };
     A1000035 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+    A1000060 /* OnboardingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingViewController.swift; sourceTree = "<group>"; };
+    A1000061 /* AdminOverridesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminOverridesViewController.swift; sourceTree = "<group>"; };
+    A1000062 /* OverrideStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverrideStore.swift; sourceTree = "<group>"; };
+    A1000063 /* IslandExitAnimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandExitAnimator.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -104,6 +112,10 @@
         A1000004,
         A1000031,
         A1000032,
+        A1000060,
+        A1000061,
+        A1000062,
+        A1000063,
         A1000002,
         A1000003,
       );
@@ -243,6 +255,10 @@
         A1000027,
         A1000040,
         A1000041,
+        A1000070,
+        A1000071,
+        A1000072,
+        A1000073,
       );
       runOnlyForDeploymentPostprocessing = 0;
     };
@@ -306,11 +322,11 @@
         ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
         CODE_SIGN_STYLE = Automatic;
-        CURRENT_PROJECT_VERSION = 9;
+        CURRENT_PROJECT_VERSION = 10;
         GENERATE_INFOPLIST_FILE = NO;
         INFOPLIST_FILE = Dnevnik/Info.plist;
         IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-        MARKETING_VERSION = 1.7.1;
+        MARKETING_VERSION = 1.8.0;
         PRODUCT_BUNDLE_IDENTIFIER = com.dnevnik.gymcontrol;
         PRODUCT_NAME = "$(TARGET_NAME)";
         SWIFT_EMIT_LOC_STRINGS = YES;
@@ -325,11 +341,11 @@
         ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
         CODE_SIGN_STYLE = Automatic;
-        CURRENT_PROJECT_VERSION = 9;
+        CURRENT_PROJECT_VERSION = 10;
         GENERATE_INFOPLIST_FILE = NO;
         INFOPLIST_FILE = Dnevnik/Info.plist;
         IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-        MARKETING_VERSION = 1.7.1;
+        MARKETING_VERSION = 1.8.0;
         PRODUCT_BUNDLE_IDENTIFIER = com.dnevnik.gymcontrol;
         PRODUCT_NAME = "$(TARGET_NAME)";
         SWIFT_EMIT_LOC_STRINGS = YES;
@@ -343,11 +359,11 @@
       buildSettings = {
         APPLICATION_EXTENSION_API_ONLY = YES;
         CODE_SIGN_STYLE = Automatic;
-        CURRENT_PROJECT_VERSION = 9;
+        CURRENT_PROJECT_VERSION = 10;
         GENERATE_INFOPLIST_FILE = NO;
         INFOPLIST_FILE = DnevnikWidget/Info.plist;
         IPHONEOS_DEPLOYMENT_TARGET = 16.1;
-        MARKETING_VERSION = 1.7.1;
+        MARKETING_VERSION = 1.8.0;
         PRODUCT_BUNDLE_IDENTIFIER = com.dnevnik.gymcontrol.DnevnikWidget;
         PRODUCT_NAME = "$(TARGET_NAME)";
         SKIP_INSTALL = YES;
@@ -362,11 +378,11 @@
       buildSettings = {
         APPLICATION_EXTENSION_API_ONLY = YES;
         CODE_SIGN_STYLE = Automatic;
-        CURRENT_PROJECT_VERSION = 9;
+        CURRENT_PROJECT_VERSION = 10;
         GENERATE_INFOPLIST_FILE = NO;
         INFOPLIST_FILE = DnevnikWidget/Info.plist;
         IPHONEOS_DEPLOYMENT_TARGET = 16.1;
-        MARKETING_VERSION = 1.7.1;
+        MARKETING_VERSION = 1.8.0;
         PRODUCT_BUNDLE_IDENTIFIER = com.dnevnik.gymcontrol.DnevnikWidget;
         PRODUCT_NAME = "$(TARGET_NAME)";
         SKIP_INSTALL = YES;

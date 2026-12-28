@@ -78,5 +78,11 @@
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID используется для разблокировки дневника при запуске приложения.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Камера нужна, чтобы снимать фото и видео для отправки в чатах дневника.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Доступ к фото и видео нужен, чтобы прикреплять их к сообщениям в чатах дневника.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Микрофон нужен, чтобы записывать голосовые сообщения в чатах дневника.</string>
 </dict>
 </plist>
