@@ -10,7 +10,7 @@ import WebKit
 /// * добавить оценку 2–5 по предмету с датой;
 /// * все правки локальные (OverrideStore) и попадают в сайт через
 ///   `window.__dnOverrides` — в Дневник.ру ничего не уходит.
-final class AdminOverridesViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate, UIPickerViewDataSource, UIPickerViewDelegate {
+final class AdminOverridesViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate {
 
     struct Student {
         let id: String
