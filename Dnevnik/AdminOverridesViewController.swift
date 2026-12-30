@@ -15,6 +15,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
     struct Student {
         let id: String
         let name: String
+        let cls: String
     }
     struct Subj {
         let id: String
@@ -86,7 +87,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
 
     private func buildUI() {
         searchBar.translatesAutoresizingMaskIntoConstraints = false
-        searchBar.placeholder = "Поиск ученика по имени или классу"
+        searchBar.placeholder = "Поиск ученика по имени, классу или id"
         searchBar.delegate = self
         searchBar.searchBarStyle = .minimal
         searchBar.overrideUserInterfaceStyle = .unspecified
@@ -178,19 +179,30 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
         searchActive = active
         searchBar.isHidden = !active
         if active {
+            // поиск всегда ищет ученика: если был открыт чей-то список оценок — возвращаемся к выбору
+            if selected != nil {
+                selected = nil
+                marks = []
+                addButton.isHidden = true
+            }
             view.bringSubviewToFront(searchBar)
             view.bringSubviewToFront(searchToggle)
             searchToggle.setImage(UIImage(systemName: "xmark"), for: .normal)
-            searchBar.becomeFirstResponder()
-            table.isHidden = true
-            addButton.isHidden = true
-            emptyLabel.isHidden = true
+            searchBar.searchTextField.becomeFirstResponder()
             applyFilter(searchBar.text ?? "")
         } else {
             searchToggle.setImage(UIImage(systemName: "magnifyingglass"), for: .normal)
-            searchBar.resignFirstResponder()
+            searchBar.searchTextField.resignFirstResponder()
             searchBar.text = ""
-            applyFilter("")
+            if let sel = selected {
+                table.isHidden = false
+                addButton.isHidden = false
+                emptyLabel.isHidden = true
+                headerLabel.text = "\(sel.name) · загрузка…"
+                selectedMarks()
+            } else {
+                showStudents()
+            }
         }
     }
 
@@ -201,9 +213,15 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
         table.isHidden = false
         addButton.isHidden = true
         emptyLabel.isHidden = true
-        headerLabel.text = "Выберите ученика · всего \(students.count)"
-        filteredStudents = students
-        if searchActive { filteredStudents = filter(searchBar.text ?? "") }
+        let q = searchActive ? (searchBar.text ?? "") : ""
+        filteredStudents = q.isEmpty ? students : filter(q)
+        emptyLabel.isHidden = !filteredStudents.isEmpty || !searchActive
+        emptyLabel.text = students.isEmpty ? "Нет данных класса" : "Никого не нашли по запросу «\(q)»"
+        if !q.isEmpty {
+            headerLabel.text = "Выберите ученика · найдено \(filteredStudents.count)"
+        } else {
+            headerLabel.text = "Выберите ученика · всего \(students.count)"
+        }
         table.reloadData()
     }
 
@@ -240,8 +258,12 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
         students = rawStudents.compactMap { item in
             guard let id = self.string(item["id"]), !id.isEmpty else { return nil }
             let name = self.string(item["name"]) ?? "Ученик"
-            return Student(id: id, name: name)
-        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            let cls = self.string(item["cls"]) ?? ""
+            return Student(id: id, name: name, cls: cls)
+        }.sorted { a, b in
+            if a.name != b.name { return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending }
+            return a.id < b.id
+        }
 
         let rawSubj = (snap["subjects"] as? [[String: Any]]) ?? []
         subjects = rawSubj.compactMap { item in
@@ -264,22 +286,23 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
 
     private func selectedMarks() {
         guard let sel = selected else { showStudents(); return }
+        let targetId = sel.id
         let js = """
         (function () {
           try {
             if (!window.DN || !DN.overrides || typeof DN.overrides.snapshot !== 'function') return '';
-            var s = DN.overrides.snapshot(\(quoteJS(sel.id)));
+            var s = DN.overrides.snapshot(\(quoteJS(targetId)));
             return s ? JSON.stringify(s) : '';
           } catch (e) { return ''; }
         })();
         """
         (view.window?.rootViewController as? WebViewController)?.evaluateJSON(js) { [weak self] value in
-            guard let self = self, let sel = self.selected, sel.id == self.selected?.id else { return }
+            guard let self = self, let sel = self.selected, sel.id == targetId else { return }
             guard let str = value as? String, !str.isEmpty,
                   let data = str.data(using: .utf8),
                   let snap = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             let store = OverrideStore.shared
-            let removedSet = Set(store.removedKeys(for: sel.id))
+            let removedSet = Set(store.removedKeys(for: targetId))
             let rawSubj = (snap["subjects"] as? [[String: Any]]) ?? []
             self.subjects = rawSubj.compactMap { item in
                 let id = self.string(item["id"]) ?? ""
@@ -306,8 +329,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
                 return a.date > b.date
             }
             var addedRows: [Mark] = []
-            for item in store.added(for: sel.id) {
-                let wid = self.string(item["work"]) ?? ""
+            for item in store.added(for: targetId) {
                 addedRows.append(Mark(
                     key: "ADD|\(self.string(item["id"]) ?? "")",
                     value: self.string(item["value"]) ?? "",
@@ -317,7 +339,6 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
                     kind: "Добавлено",
                     removed: false
                 ))
-                _ = wid
             }
             self.marks = addedRows + list
             let baseOv = self.double(snap["overallBase"])
@@ -361,27 +382,15 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
     private func filter(_ query: String) -> [Student] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return students }
-        return students.filter { $0.name.lowercased().contains(q) || $0.id.contains(q) }
+        return students.filter {
+            $0.name.lowercased().contains(q)
+                || $0.cls.lowercased().contains(q)
+                || $0.id.contains(q)
+        }
     }
 
     @objc private func toggleSearch() {
-        let next = !searchActive
-        searchActive = next
-        if next {
-            layoutSearch(active: true)
-            table.isHidden = true
-            addButton.isHidden = true
-            emptyLabel.isHidden = true
-        } else {
-            layoutSearch(active: false)
-            if selected != nil {
-                table.isHidden = false
-                addButton.isHidden = false
-                selectedMarks()
-            } else {
-                showStudents()
-            }
-        }
+        layoutSearch(active: !searchActive)
     }
 
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
@@ -389,15 +398,17 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
     }
 
     private func applyFilter(_ query: String) {
+        guard selected == nil else { return }
         filteredStudents = filter(query)
-        if searchActive {
-            table.isHidden = false
-            addButton.isHidden = true
-            emptyLabel.isHidden = !filteredStudents.isEmpty
-            emptyLabel.text = students.isEmpty ? "Нет данных класса" : "Никого не нашли по запросу «\(query)»"
-            headerLabel.text = "Выберите ученика · найдено \(filteredStudents.count)"
-            table.reloadData()
-        }
+        table.isHidden = false
+        addButton.isHidden = true
+        emptyLabel.isHidden = !filteredStudents.isEmpty
+        emptyLabel.text = students.isEmpty ? "Нет данных класса" : "Никого не нашли по запросу «\(query)»"
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        headerLabel.text = q.isEmpty
+            ? "Выберите ученика · всего \(students.count)"
+            : "Выберите ученика · найдено \(filteredStudents.count)"
+        table.reloadData()
     }
 
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
@@ -419,6 +430,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
         alert.addAction(UIAlertAction(title: "Отмена", style: .cancel))
         alert.addAction(UIAlertAction(title: "Сбросить", style: .destructive) { [weak self] _ in
             OverrideStore.shared.clearAll()
+            Haptics.trigger("success")
             (self?.view.window?.rootViewController as? WebViewController)?.pushOverrides()
             self?.loadSnapshot(keepingSelection: true)
         })
@@ -445,7 +457,9 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
                 value: value,
                 kind: kind
             )
+            Haptics.trigger("success")
             (self.view.window?.rootViewController as? WebViewController)?.pushOverrides()
+            self.headerLabel.text = "\(sel.name) · обновляю…"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 self.selectedMarks()
             }
@@ -482,14 +496,23 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         if selected == nil { return nil }
-        if section == 0 { return "Предметы · ⋯ — добавить или убрать оценку из среднего" }
+        if section == 0 { return "Предметы · нажмите на предмет: добавить или убрать оценку" }
         return "Оценки в дневнике · нажмите, чтобы скрыть или вернуть"
     }
 
-    private func subjectMenu(for subj: Subj, personId: String) -> UIMenu {
-        var actions: [UIAction] = []
+    /// Действия по предмету: добавить оценку 2–5 или убрать одну оценку 2–5 из среднего.
+    /// Для удаления используется уникальный ключ с суффиксом `ov-…`, чтобы можно было
+    /// убрать несколько одинаковых оценок за один день.
+    private func openSubjectActions(_ subj: Subj, personId: String) {
+        func fmt(_ v: Double?) -> String {
+            guard let v = v else { return "—" }
+            return String(format: "%.2f", v).replacingOccurrences(of: ".", with: ",")
+        }
+        let title = subj.name
+        let message = "Сейчас \(fmt(subj.avg)) · было \(fmt(subj.base)). Правки видны только в этом приложении."
+        let sheet = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
         for v in ["5", "4", "3", "2"] {
-            actions.append(UIAction(title: "Добавить оценку «\(v)»", image: UIImage(systemName: "plus.circle")) { [weak self] _ in
+            sheet.addAction(UIAlertAction(title: "Добавить оценку «\(v)»", style: .default) { [weak self] _ in
                 guard let self = self else { return }
                 OverrideStore.shared.addMark(
                     personId: personId,
@@ -499,26 +522,29 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
                     value: v,
                     kind: "Добавлено"
                 )
-                Haptics.trigger("selection")
+                Haptics.trigger("success")
                 (self.view.window?.rootViewController as? WebViewController)?.pushOverrides()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.selectedMarks() }
+                self.headerLabel.text = "\(self.selected?.name ?? "") · обновляю…"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { self.selectedMarks() }
             })
         }
-        var removeActions: [UIAction] = []
         for v in ["5", "4", "3", "2"] {
-            removeActions.append(UIAction(title: "Убрать оценку «\(v)» из среднего", image: UIImage(systemName: "minus.circle"), attributes: .destructive) { [weak self] _ in
+            sheet.addAction(UIAlertAction(title: "Убрать оценку «\(v)» из среднего", style: .destructive) { [weak self] _ in
                 guard let self = self else { return }
-                let key = "k:\(v):\(self.todayString()):\(subj.id)"
+                let key = "k:\(v):\(self.todayString()):\(subj.id):ov-\(UUID().uuidString)"
                 OverrideStore.shared.removeMark(personId: personId, key: key)
-                Haptics.trigger("selection")
+                Haptics.trigger("warning")
                 (self.view.window?.rootViewController as? WebViewController)?.pushOverrides()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { self.selectedMarks() }
+                self.headerLabel.text = "\(self.selected?.name ?? "") · обновляю…"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { self.selectedMarks() }
             })
         }
-        return UIMenu(title: subj.name, children: [
-            UIMenu(title: "Добавить", options: .displayInline, children: actions),
-            UIMenu(title: "Убрать", options: .displayInline, children: removeActions),
-        ])
+        sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(sheet, animated: true)
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -532,7 +558,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
             let st = filteredStudents[indexPath.row]
             var config = UIListContentConfiguration.subtitleCell()
             config.text = st.name
-            config.secondaryText = st.id
+            config.secondaryText = [st.cls, st.id].filter { !$0.isEmpty }.joined(separator: " · ")
             config.textProperties.font = .systemFont(ofSize: 16, weight: .medium)
             config.textProperties.color = ink
             config.secondaryTextProperties.font = .systemFont(ofSize: 11, weight: .regular)
@@ -558,14 +584,8 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
             config.secondaryTextProperties.font = .systemFont(ofSize: 12, weight: .regular)
             config.secondaryTextProperties.color = ink2
             cell.contentConfiguration = config
-            cell.selectionStyle = .none
-            let button = UIButton(type: .system)
-            button.setImage(UIImage(systemName: "ellipsis.circle"), for: .normal)
-            button.tintColor = accent
-            button.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
-            button.showsMenuAsPrimaryAction = true
-            button.menu = subjectMenu(for: s, personId: sel.id)
-            cell.accessoryView = button
+            cell.selectionStyle = .default
+            cell.accessoryType = .disclosureIndicator
             return cell
         }
 
@@ -596,10 +616,18 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if selected == nil {
-            selected = filteredStudents[indexPath.row]
+            let st = filteredStudents[indexPath.row]
+            selected = st
             Haptics.trigger("selection")
-            let st = selected
-            headerLabel.text = "\(st?.name ?? "") · загрузка…"
+            if searchActive {
+                searchActive = false
+                searchBar.isHidden = true
+                searchBar.resignFirstResponder()
+                searchBar.text = ""
+                searchToggle.setImage(UIImage(systemName: "magnifyingglass"), for: .normal)
+                emptyLabel.isHidden = true
+            }
+            headerLabel.text = "\(st.name) · загрузка…"
             table.isHidden = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
                 self?.table.isHidden = false
@@ -607,7 +635,14 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
             }
             return
         }
-        guard let sel = selected, indexPath.section == 1, indexPath.row < marks.count else { return }
+        guard let sel = selected, indexPath.row < subjects.count || indexPath.row < marks.count else { return }
+        if indexPath.section == 0 {
+            guard indexPath.row < subjects.count else { return }
+            Haptics.trigger("selection")
+            openSubjectActions(subjects[indexPath.row], personId: sel.id)
+            return
+        }
+        guard indexPath.row < marks.count else { return }
         let m = marks[indexPath.row]
         let store = OverrideStore.shared
         if m.key.hasPrefix("ADD|") {
