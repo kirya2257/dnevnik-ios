@@ -40,10 +40,34 @@ enum Haptics {
             popupOpen()
         case "success":
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-        case "warning":
+        case "warning", "error":
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
-        case "selection":
-            UISelectionFeedbackGenerator().selectionChanged()
+        case "selection", "select":
+            // Переключение разделов: короткий отчётливый «тик» через CoreHaptics
+            // (как у мини-окна). UISelectionFeedbackGenerator почти не ощущается,
+            // а без удержания генератора и prepare() может не сработать вовсе.
+            play(events: [
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.62),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.50),
+                ], relativeTime: 0),
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.30),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.34),
+                ], relativeTime: 0.05),
+            ]) {
+                UISelectionFeedbackGenerator().selectionChanged()
+                impact(.light, intensity: 0.85)
+            }
+        case "soft", "light":
+            play(events: [
+                CHHapticEvent(eventType: .hapticTransient, parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.46),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.30),
+                ], relativeTime: 0),
+            ]) {
+                impact(.soft, intensity: 0.72)
+            }
         case "medium":
             impact(.medium, intensity: 0.8)
         case "heavy":

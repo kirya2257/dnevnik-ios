@@ -80,7 +80,15 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
         navigationItem.leftBarButtonItem?.tintColor = .systemRed
 
         buildUI()
-        loadSnapshot()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Снимок класса берём из сайта, когда панель уже в окне: в viewDidLoad
+        // view.window == nil, и evaluateJSON не выполнялся — список учеников оставался пустым.
+        if students.isEmpty || selected != nil {
+            loadSnapshot(keepingSelection: selected != nil)
+        }
     }
 
     // MARK: - UI
@@ -227,7 +235,34 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
 
     // MARK: - Данные из сайта
 
-    private func loadSnapshot(keepingSelection: Bool = false) {
+    /// WebViewController, который показывает сайт: панель открыта модально поверх него.
+    /// В viewDidLoad окна ещё нет, поэтому смотрим и вверх по цепочке presenting/parent,
+    /// и в ключевое окно приложения.
+    private var webController: WebViewController? {
+        if let web = view.window?.rootViewController as? WebViewController { return web }
+        var cur: UIViewController? = self
+        var depth = 0
+        while let vc = cur, depth < 8 {
+            if let web = vc as? WebViewController { return web }
+            if let web = vc.presentingViewController as? WebViewController { return web }
+            if let nav = vc.presentingViewController as? UINavigationController {
+                for child in nav.viewControllers {
+                    if let web = child as? WebViewController { return web }
+                }
+            }
+            cur = vc.presentingViewController ?? vc.parent
+            depth += 1
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap { $0.windows }
+        if let key = windows.first(where: { $0.isKeyWindow })?.rootViewController as? WebViewController { return key }
+        for w in windows {
+            if let web = w.rootViewController as? WebViewController { return web }
+        }
+        return nil
+    }
+
+    private func loadSnapshot(keepingSelection: Bool = false, attempt: Int = 0) {
         let js = """
         (function () {
           try {
@@ -237,15 +272,39 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
           } catch (e) { return ''; }
         })();
         """
-        (view.window?.rootViewController as? WebViewController)?.evaluateJSON(js) { [weak self] value in
+        guard let web = webController else {
+            // панель ещё не привязана к окну — пробуем чуть позже
+            if attempt < 8 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                    self?.loadSnapshot(keepingSelection: keepingSelection, attempt: attempt + 1)
+                }
+            }
+            return
+        }
+        web.evaluateJSON(js) { [weak self] value in
             guard let self = self else { return }
             guard let str = value as? String, !str.isEmpty,
                   let data = str.data(using: .utf8),
                   let snap = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                // сессия сайта могла ещё не догрузиться — пара повторов перед честным сообщением
+                if attempt < 5 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                        self?.loadSnapshot(keepingSelection: keepingSelection, attempt: attempt + 1)
+                    }
+                    return
+                }
                 if self.students.isEmpty {
                     self.headerLabel.text = "Данные дневника ещё не загружены. Откройте главную и подождите пару секунд."
                     self.emptyLabel.text = "Нет данных класса для правок"
                     self.emptyLabel.isHidden = false
+                }
+                return
+            }
+            let rawStudents = (snap["students"] as? [[String: Any]]) ?? []
+            if rawStudents.isEmpty && attempt < 6 {
+                // кэш класса на сайте мог ещё не заполниться — пробуем ещё раз
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    self?.loadSnapshot(keepingSelection: keepingSelection, attempt: attempt + 1)
                 }
                 return
             }
@@ -296,7 +355,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
           } catch (e) { return ''; }
         })();
         """
-        (view.window?.rootViewController as? WebViewController)?.evaluateJSON(js) { [weak self] value in
+        webController?.evaluateJSON(js) { [weak self] value in
             guard let self = self, let sel = self.selected, sel.id == targetId else { return }
             guard let str = value as? String, !str.isEmpty,
                   let data = str.data(using: .utf8),
@@ -431,7 +490,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
         alert.addAction(UIAlertAction(title: "Сбросить", style: .destructive) { [weak self] _ in
             OverrideStore.shared.clearAll()
             Haptics.trigger("success")
-            (self?.view.window?.rootViewController as? WebViewController)?.pushOverrides()
+            self?.webController?.pushOverrides()
             self?.loadSnapshot(keepingSelection: true)
         })
         present(alert, animated: true)
@@ -458,7 +517,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
                 kind: kind
             )
             Haptics.trigger("success")
-            (self.view.window?.rootViewController as? WebViewController)?.pushOverrides()
+            self.webController?.pushOverrides()
             self.headerLabel.text = "\(sel.name) · обновляю…"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 self.selectedMarks()
@@ -523,7 +582,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
                     kind: "Добавлено"
                 )
                 Haptics.trigger("success")
-                (self.view.window?.rootViewController as? WebViewController)?.pushOverrides()
+                self.webController?.pushOverrides()
                 self.headerLabel.text = "\(self.selected?.name ?? "") · обновляю…"
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { self.selectedMarks() }
             })
@@ -534,7 +593,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
                 let key = "k:\(v):\(self.todayString()):\(subj.id):ov-\(UUID().uuidString)"
                 OverrideStore.shared.removeMark(personId: personId, key: key)
                 Haptics.trigger("warning")
-                (self.view.window?.rootViewController as? WebViewController)?.pushOverrides()
+                self.webController?.pushOverrides()
                 self.headerLabel.text = "\(self.selected?.name ?? "") · обновляю…"
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { self.selectedMarks() }
             })
@@ -654,7 +713,7 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
             store.removeMark(personId: sel.id, key: m.key)
         }
         Haptics.trigger("selection")
-        (view.window?.rootViewController as? WebViewController)?.pushOverrides()
+        webController?.pushOverrides()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             self?.selectedMarks()
         }
