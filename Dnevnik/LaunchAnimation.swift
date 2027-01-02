@@ -10,11 +10,27 @@ enum Haptics {
 
     private static var engine: CHHapticEngine?
 
+    // Генераторы создаём один раз и держим прогретыми: новый генератор,
+    // созданный в момент нажатия, часто не успевает дать отклик.
+    private static let softGenerator = UIImpactFeedbackGenerator(style: .soft)
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private static let heavyGenerator = UIImpactFeedbackGenerator(style: .heavy)
+    private static let rigidGenerator = UIImpactFeedbackGenerator(style: .rigid)
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+
     /// Прогревает движок и генераторы, чтобы первый отклик не запаздывал.
     static func prepare() {
         _ = ensureEngine()
-        let generator = UIImpactFeedbackGenerator(style: .soft)
-        generator.prepare()
+        let arm = {
+            softGenerator.prepare()
+            lightGenerator.prepare()
+            mediumGenerator.prepare()
+            heavyGenerator.prepare()
+            rigidGenerator.prepare()
+            notificationGenerator.prepare()
+        }
+        if Thread.isMainThread { arm() } else { DispatchQueue.main.async(execute: arm) }
     }
 
     /// Мини-окошко (модалка на сайте или нативный попап входа): мягкий «тук-тук».
@@ -35,45 +51,54 @@ enum Haptics {
 
     /// Универсальный отклик для JS-моста.
     static func trigger(_ kind: String) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { trigger(kind) }
+            return
+        }
         switch kind {
         case "popup", "modal", "sheet":
             popupOpen()
         case "success":
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            notificationGenerator.prepare()
+            notificationGenerator.notificationOccurred(.success)
+            notificationGenerator.prepare()
         case "warning", "error":
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            notificationGenerator.prepare()
+            notificationGenerator.notificationOccurred(.warning)
+            notificationGenerator.prepare()
         case "selection", "select":
-            // Переключение разделов: короткий отчётливый «тик» через CoreHaptics
-            // (как у мини-окна). UISelectionFeedbackGenerator почти не ощущается,
-            // а без удержания генератора и prepare() может не сработать вовсе.
+            // Переключение разделов: отчётливый «тик». UIKit-удар (rigid, макс.
+            // интенсивность) — основной и срабатывает всегда, сверху — короткий
+            // паттерн CoreHaptics, если движок доступен.
+            rigidGenerator.prepare()
+            rigidGenerator.impactOccurred(intensity: 1.0)
+            rigidGenerator.prepare()
             play(events: [
                 CHHapticEvent(eventType: .hapticTransient, parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.62),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.50),
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.80),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.55),
                 ], relativeTime: 0),
                 CHHapticEvent(eventType: .hapticTransient, parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.30),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.34),
-                ], relativeTime: 0.05),
-            ]) {
-                UISelectionFeedbackGenerator().selectionChanged()
-                impact(.light, intensity: 0.85)
-            }
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.36),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.38),
+                ], relativeTime: 0.045),
+            ]) {}
         case "soft", "light":
+            softGenerator.prepare()
+            softGenerator.impactOccurred(intensity: 0.85)
+            softGenerator.prepare()
             play(events: [
                 CHHapticEvent(eventType: .hapticTransient, parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.46),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.30),
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.55),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.32),
                 ], relativeTime: 0),
-            ]) {
-                impact(.soft, intensity: 0.72)
-            }
+            ]) {}
         case "medium":
-            impact(.medium, intensity: 0.8)
+            impact(.medium, intensity: 0.9)
         case "heavy":
-            impact(.heavy, intensity: 0.8)
+            impact(.heavy, intensity: 1.0)
         default:
-            impact(.light, intensity: 0.7)
+            impact(.light, intensity: 0.85)
         }
     }
 
@@ -138,9 +163,20 @@ enum Haptics {
     // MARK: Private
 
     private static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat) {
-        let generator = UIImpactFeedbackGenerator(style: style)
-        generator.prepare()
-        generator.impactOccurred(intensity: intensity)
+        let fire = {
+            let generator: UIImpactFeedbackGenerator
+            switch style {
+            case .heavy: generator = heavyGenerator
+            case .medium: generator = mediumGenerator
+            case .light: generator = lightGenerator
+            case .rigid: generator = rigidGenerator
+            default: generator = softGenerator
+            }
+            generator.prepare()
+            generator.impactOccurred(intensity: intensity)
+            generator.prepare()
+        }
+        if Thread.isMainThread { fire() } else { DispatchQueue.main.async(execute: fire) }
     }
 
     private static func ensureEngine() -> CHHapticEngine? {
@@ -149,7 +185,9 @@ enum Haptics {
         do {
             let newEngine = try CHHapticEngine()
             newEngine.playsHapticsOnly = true
-            newEngine.isAutoShutdownEnabled = true
+            // Держим движок запущенным: авто-выключение «съедало» первый отклик
+            // после паузы, и переключение разделов оставалось без вибрации.
+            newEngine.isAutoShutdownEnabled = false
             newEngine.stoppedHandler = { _ in
                 DispatchQueue.main.async { Haptics.engine = nil }
             }

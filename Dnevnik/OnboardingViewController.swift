@@ -38,6 +38,9 @@ final class OnboardingViewController: UIViewController {
 
     /// Вызывается после того, как шторка улетела вверх и была убрана.
     var onFinish: (() -> Void)?
+    /// Вызывается при показе каждого шага (0 — приветствие, 1 — второй слайд…).
+    /// По нему WebViewController запускает предзагрузку сайта со второго слайда.
+    var onStepChange: ((Int) -> Void)?
 
     private let stepCount = 5
     private var step = 0
@@ -250,6 +253,7 @@ final class OnboardingViewController: UIViewController {
                 stack.transform = .identity
             }
         }
+        onStepChange?(step)
     }
 
     private func makePage(emoji: String, title: String, text: String, note: String?, actions: [PageAction]) -> UIStackView {

@@ -27,6 +27,11 @@ final class WebViewController: UIViewController {
     private var didScheduleOnboarding = false
     private var didPresentOnboarding = false
     private var isOnboardingVisible = false
+    /// Сайт на первом запуске грузим не в viewDidLoad, а со второго слайда онбординга
+    /// (после приветствия), чтобы системный запрос разрешений не перекрывал загрузку.
+    private var didStartInitialLoad = false
+    /// Загрузка не удалась, пока шёл онбординг: повторим, когда шторка закроется.
+    private var pendingReloadAfterOnboarding = false
 
     // Блокировка при запуске: Face ID / Touch ID с откатом на код-пароль устройства
     private var isLocked = true
@@ -49,7 +54,12 @@ final class WebViewController: UIViewController {
         configureLockOverlay()
 
         lastRequestedURL = SitePolicy.startURL
-        webView.load(URLRequest(url: SitePolicy.startURL))
+        // Первый запуск: не грузим сайт под онбордингом — предзагрузка начнётся
+        // со второго слайда (см. onboardingStepChanged). Повторный запуск — сразу.
+        if OnboardingStore.isDone {
+            didStartInitialLoad = true
+            webView.load(URLRequest(url: SitePolicy.startURL))
+        }
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
@@ -227,8 +237,10 @@ final class WebViewController: UIViewController {
     /// уже загружающейся главной — после финала шторка улетает вверх прямо в неё.
     private func waitForLaunchThenOnboard(attempt: Int) {
         guard !OnboardingStore.isDone, !didPresentOnboarding, !isOnboardingVisible else { return }
-        if launchCompleted || attempt > 45 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) { [weak self] in
+        // На первом запуске сайт ещё не грузится, поэтому экран запуска убираем,
+        // когда онбординг уже показан. Ждём только сборку логотипа (~1 с).
+        if launchCompleted || attempt >= 8 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
                 self?.presentOnboardingIfNeeded()
             }
             return
@@ -252,12 +264,30 @@ final class WebViewController: UIViewController {
         let onboarding = OnboardingViewController()
         onboarding.modalPresentationStyle = .fullScreen
         onboarding.modalTransitionStyle = .crossDissolve
+        onboarding.onStepChange = { [weak self] step in
+            self?.onboardingStepChanged(step)
+        }
         onboarding.onFinish = { [weak self] in
             self?.onboardingFinished()
         }
         present(onboarding, animated: false) { [weak self] in
             Haptics.trigger("popup")
-            _ = self
+            self?.completeLaunch()
+        }
+    }
+
+    /// Шторка онбординга показала очередной шаг. Со второго слайда (шаг 1)
+    /// запускаем предзагрузку сайта — к финалу главная уже загружена.
+    private func onboardingStepChanged(_ step: Int) {
+        guard isOnboardingVisible, !OnboardingStore.isDone else { return }
+        guard step >= 1 else { return }
+        if !didStartInitialLoad {
+            didStartInitialLoad = true
+            pendingReloadAfterOnboarding = false
+            load(SitePolicy.startURL)
+        } else if pendingReloadAfterOnboarding {
+            pendingReloadAfterOnboarding = false
+            load(lastFailedURL ?? SitePolicy.startURL)
         }
     }
 
@@ -266,6 +296,12 @@ final class WebViewController: UIViewController {
         didPresentOnboarding = true
         didScheduleOnboarding = false
         completeLaunch()
+        // Если сайт не успел загрузиться под онбордингом (или упал) — догружаем сейчас.
+        if !didStartInitialLoad || pendingReloadAfterOnboarding {
+            didStartInitialLoad = true
+            pendingReloadAfterOnboarding = false
+            load(lastFailedURL ?? SitePolicy.startURL)
+        }
         if OnboardingStore.lockEnabled {
             startLaunchLockIfNeeded()
         } else {
@@ -564,6 +600,7 @@ final class WebViewController: UIViewController {
 
     private func load(_ url: URL) {
         lastRequestedURL = url
+        if isOnboardingVisible { pendingReloadAfterOnboarding = false }
         errorOverlay.hide(animated: false)
         webView.load(URLRequest(url: url))
     }
@@ -649,8 +686,14 @@ final class WebViewController: UIViewController {
         if isURLError && code == .cancelled { return }
         if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 { return }
 
-        completeLaunch()
         lastFailedURL = lastRequestedURL
+        // Пока идёт онбординг первого запуска, ошибку не показываем поверх сторис:
+        // запоминаем сбой и повторим загрузку на следующем шаге или после закрытия.
+        if isOnboardingVisible || !OnboardingStore.isDone {
+            pendingReloadAfterOnboarding = true
+            return
+        }
+        completeLaunch()
 
         let offlineCodes: [URLError.Code] = [
             .notConnectedToInternet,

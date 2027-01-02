@@ -62,12 +62,10 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
     private var marks: [Mark] = []
 
     private let searchBar = UISearchBar()
-    private let searchToggle = UIButton(type: .system)
     private let headerLabel = UILabel()
     private let table = UITableView(frame: .zero, style: .insetGrouped)
     private let addButton = UIButton(type: .system)
     private let emptyLabel = UILabel()
-    private var searchActive = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -95,18 +93,16 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
 
     private func buildUI() {
         searchBar.translatesAutoresizingMaskIntoConstraints = false
-        searchBar.placeholder = "Поиск ученика по имени, классу или id"
+        searchBar.placeholder = "Поиск: имя, класс или id (можно несколько слов)"
         searchBar.delegate = self
         searchBar.searchBarStyle = .minimal
         searchBar.overrideUserInterfaceStyle = .unspecified
+        searchBar.autocapitalizationType = .none
+        searchBar.autocorrectionType = .no
+        searchBar.spellCheckingType = .no
+        searchBar.returnKeyType = .search
+        searchBar.enablesReturnKeyAutomatically = false
         view.addSubview(searchBar)
-
-        searchToggle.translatesAutoresizingMaskIntoConstraints = false
-        searchToggle.setImage(UIImage(systemName: "magnifyingglass"), for: .normal)
-        searchToggle.tintColor = accent
-        searchToggle.addTarget(self, action: #selector(toggleSearch), for: .touchUpInside)
-        searchToggle.accessibilityLabel = "Поиск ученика"
-        view.addSubview(searchToggle)
 
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
         headerLabel.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -147,14 +143,15 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
 
         let guides = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            searchToggle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            searchToggle.topAnchor.constraint(equalTo: guides.topAnchor, constant: 6),
-            searchToggle.widthAnchor.constraint(equalToConstant: 40),
-            searchToggle.heightAnchor.constraint(equalToConstant: 40),
+            // Поиск всегда на виду (как в контактах): не нужно искать иконку-лупу.
+            searchBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6),
+            searchBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
+            searchBar.topAnchor.constraint(equalTo: guides.topAnchor, constant: 4),
+            searchBar.heightAnchor.constraint(equalToConstant: 46),
 
             headerLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
             headerLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
-            headerLabel.topAnchor.constraint(equalTo: guides.topAnchor, constant: 52),
+            headerLabel.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: 2),
 
             table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -169,64 +166,22 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
             addButton.bottomAnchor.constraint(equalTo: guides.bottomAnchor, constant: -12),
             addButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
         ])
-
-        // Полоса поиска показывается поверх шапки, когда поиск открыт.
-        searchBar.isHidden = true
-        searchBar.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            searchBar.leadingAnchor.constraint(equalTo: searchToggle.trailingAnchor, constant: -2),
-            searchBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
-            searchBar.topAnchor.constraint(equalTo: guides.topAnchor, constant: 4),
-            searchBar.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        searchToggle.setImage(UIImage(systemName: "magnifyingglass"), for: .normal)
-        view.bringSubviewToFront(searchToggle)
-    }
-
-    private func layoutSearch(active: Bool) {
-        searchActive = active
-        searchBar.isHidden = !active
-        if active {
-            // поиск всегда ищет ученика: если был открыт чей-то список оценок — возвращаемся к выбору
-            if selected != nil {
-                selected = nil
-                marks = []
-                addButton.isHidden = true
-            }
-            view.bringSubviewToFront(searchBar)
-            view.bringSubviewToFront(searchToggle)
-            searchToggle.setImage(UIImage(systemName: "xmark"), for: .normal)
-            searchBar.searchTextField.becomeFirstResponder()
-            applyFilter(searchBar.text ?? "")
-        } else {
-            searchToggle.setImage(UIImage(systemName: "magnifyingglass"), for: .normal)
-            searchBar.searchTextField.resignFirstResponder()
-            searchBar.text = ""
-            if let sel = selected {
-                table.isHidden = false
-                addButton.isHidden = false
-                emptyLabel.isHidden = true
-                headerLabel.text = "\(sel.name) · загрузка…"
-                selectedMarks()
-            } else {
-                showStudents()
-            }
-        }
     }
 
     /// Список учеников (кандидаты) показывается, когда никто не выбран.
     private func showStudents() {
         selected = nil
         marks = []
-        table.isHidden = false
         addButton.isHidden = true
-        emptyLabel.isHidden = true
-        let q = searchActive ? (searchBar.text ?? "") : ""
+        table.isHidden = false
+        let q = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         filteredStudents = q.isEmpty ? students : filter(q)
-        emptyLabel.isHidden = !filteredStudents.isEmpty || !searchActive
+        emptyLabel.isHidden = !filteredStudents.isEmpty || students.isEmpty
         emptyLabel.text = students.isEmpty ? "Нет данных класса" : "Никого не нашли по запросу «\(q)»"
-        if !q.isEmpty {
-            headerLabel.text = "Выберите ученика · найдено \(filteredStudents.count)"
+        if students.isEmpty {
+            headerLabel.text = "Выберите ученика · данные класса ещё не загружены"
+        } else if !q.isEmpty {
+            headerLabel.text = "Выберите ученика · найдено \(filteredStudents.count) из \(students.count)"
         } else {
             headerLabel.text = "Выберите ученика · всего \(students.count)"
         }
@@ -438,35 +393,67 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
 
     // MARK: - Поиск
 
+    /// Нормализация: регистр, «ё» → «е», неразрывные пробелы.
+    private func norm(_ text: String) -> String {
+        text.lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+    }
+
+    /// Многословный поиск: каждое слово запроса должно встретиться в имени,
+    /// классе или id (в любом порядке). «кирилл 10а» найдёт ученика 10а.
     private func filter(_ query: String) -> [Student] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = norm(query).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return students }
-        return students.filter {
-            $0.name.lowercased().contains(q)
-                || $0.cls.lowercased().contains(q)
-                || $0.id.contains(q)
+        let split = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;"))
+        let tokens = q.components(separatedBy: split).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return students }
+        return students.filter { st in
+            let hay = norm("\(st.name) \(st.cls) \(st.id)")
+            return tokens.allSatisfy { hay.contains($0) }
         }
     }
 
-    @objc private func toggleSearch() {
-        layoutSearch(active: !searchActive)
+    /// Если был открыт список оценок ученика, а пользователь начал искать —
+    /// возвращаемся к списку учеников.
+    private func leaveSelectedForSearch() {
+        guard selected != nil else { return }
+        selected = nil
+        marks = []
+        addButton.isHidden = true
+    }
+
+    func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
+        searchBar.setShowsCancelButton(true, animated: true)
+        if selected != nil {
+            leaveSelectedForSearch()
+            showStudents()
+        }
     }
 
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        if selected != nil {
+            leaveSelectedForSearch()
+            showStudents()
+        }
         applyFilter(searchText)
     }
 
     private func applyFilter(_ query: String) {
         guard selected == nil else { return }
-        filteredStudents = filter(query)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        filteredStudents = q.isEmpty ? students : filter(q)
         table.isHidden = false
         addButton.isHidden = true
-        emptyLabel.isHidden = !filteredStudents.isEmpty
-        emptyLabel.text = students.isEmpty ? "Нет данных класса" : "Никого не нашли по запросу «\(query)»"
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        headerLabel.text = q.isEmpty
-            ? "Выберите ученика · всего \(students.count)"
-            : "Выберите ученика · найдено \(filteredStudents.count)"
+        emptyLabel.isHidden = !filteredStudents.isEmpty || students.isEmpty
+        emptyLabel.text = students.isEmpty ? "Нет данных класса" : "Никого не нашли по запросу «\(q)»"
+        if students.isEmpty {
+            headerLabel.text = "Выберите ученика · данные класса ещё не загружены"
+        } else if q.isEmpty {
+            headerLabel.text = "Выберите ученика · всего \(students.count)"
+        } else {
+            headerLabel.text = "Выберите ученика · найдено \(filteredStudents.count) из \(students.count)"
+        }
         table.reloadData()
     }
 
@@ -474,8 +461,17 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
         searchBar.resignFirstResponder()
     }
 
+    func searchBarTextDidEndEditing(_ searchBar: UISearchBar) {
+        searchBar.setShowsCancelButton(false, animated: true)
+    }
+
     func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
-        toggleSearch()
+        searchBar.text = ""
+        searchBar.resignFirstResponder()
+        searchBar.setShowsCancelButton(false, animated: true)
+        if selected == nil {
+            showStudents()
+        }
     }
 
     // MARK: - Действия
@@ -678,14 +674,12 @@ final class AdminOverridesViewController: UIViewController, UITableViewDataSourc
             let st = filteredStudents[indexPath.row]
             selected = st
             Haptics.trigger("selection")
-            if searchActive {
-                searchActive = false
-                searchBar.isHidden = true
-                searchBar.resignFirstResponder()
-                searchBar.text = ""
-                searchToggle.setImage(UIImage(systemName: "magnifyingglass"), for: .normal)
-                emptyLabel.isHidden = true
-            }
+            // Выбрали ученика — прячем клавиатуру и сбрасываем поиск,
+            // чтобы при возврате к списку были видны все ученики.
+            searchBar.text = ""
+            searchBar.resignFirstResponder()
+            searchBar.setShowsCancelButton(false, animated: true)
+            emptyLabel.isHidden = true
             headerLabel.text = "\(st.name) · загрузка…"
             table.isHidden = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
